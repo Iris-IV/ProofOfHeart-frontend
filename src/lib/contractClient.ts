@@ -2303,6 +2303,12 @@ export async function cancelCampaign(
       ...options,
       operation: "cancel_campaign",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "cancel_campaign",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -2345,6 +2351,8 @@ export async function claimRefund(
       action: "claim_refund",
       txHash: txResult.txHash,
     });
+    clearContractCacheByMethod("get_contribution");
+    clearContractCacheByMethod("get_campaign");
     return txResult.txHash;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -2378,8 +2386,22 @@ export async function depositRevenue(
       ...options,
       operation: "deposit_revenue",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "deposit_revenue",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "deposit_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2410,6 +2432,14 @@ export async function claimRevenue(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "claim_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2442,6 +2472,14 @@ export async function claimCreatorRevenue(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "claim_creator_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2473,8 +2511,22 @@ async function submitBookmarkTx(
       operation: method,
     });
     clearBookmarkCache();
+    appendWalletTransaction({
+      walletAddress: user,
+      campaignId: 0,
+      action: method,
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      method,
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2606,8 +2658,22 @@ export async function verifyCampaign(
       ...options,
       operation: "verify_campaign",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "verify_campaign",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "verify_campaign",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2630,8 +2696,22 @@ export async function updatePlatformFee(
       ...options,
       operation: "update_platform_fee",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId: 0,
+      action: "update_platform_fee",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "update_platform_fee",
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2657,6 +2737,14 @@ export async function updateAdmin(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "update_admin",
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -3041,6 +3129,14 @@ export async function verifyCampaignWithVotes(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "verify_campaign_with_votes",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
