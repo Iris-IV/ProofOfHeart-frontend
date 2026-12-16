@@ -486,6 +486,20 @@ describe("contractClient", () => {
     });
   });
 
+  it("caches null view retvals for the TTL instead of re-simulating", async () => {
+    const { module, mockServer } = await loadClient({ useMocks: false });
+    mockServer.simulateTransaction.mockImplementation(() => ({ result: { retval: null } }));
+
+    await module.getEmergencyWithdrawal(42);
+    await module.getEmergencyWithdrawal(42);
+
+    const calls = mockServer.simulateTransaction.mock.calls.filter(
+      (c: Array<{ ops?: Array<{ method?: string }> }>) =>
+        c[0]?.ops?.[0]?.method === "get_emergency_withdrawal",
+    );
+    expect(calls).toHaveLength(1);
+  });
+
   it("decodeCampaign round-trips a fixture map", async () => {
     const { module, stellarSdkMock } = await loadClient({ useMocks: true });
     const decoded = module.__testUtils.decodeCampaign(stellarSdkMock.__campaignFixture as never);

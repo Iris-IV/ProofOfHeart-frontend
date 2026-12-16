@@ -180,14 +180,14 @@ function getCacheKey(method: string, args: xdr.ScVal[]): string {
 /**
  * Retrieves a cached value if it exists and is not expired.
  */
-function getCachedValue<T>(key: string, ttlMs: number = DEFAULT_CACHE_TTL_MS): T | null {
+function getCachedValue<T>(key: string, ttlMs: number = DEFAULT_CACHE_TTL_MS): T | undefined {
   const entry = contractCallCache.get(key) as CacheEntry<T> | undefined;
-  if (!entry) return null;
+  if (!entry) return undefined;
 
   const age = Date.now() - entry.timestamp;
   if (age > ttlMs) {
     contractCallCache.delete(key);
-    return null;
+    return undefined;
   }
 
   return entry.value;
@@ -627,7 +627,8 @@ async function invokeViewMethod(
   const cacheKey = getCacheKey(method, args);
   if (!options.fresh) {
     const cached = getCachedValue<xdr.ScVal | null>(cacheKey);
-    if (cached !== null) return cached;
+    // undefined = miss; a cached null retval is a valid hit.
+    if (cached !== undefined) return cached;
   }
 
   const contract = new Contract(CONTRACT_ADDRESS);
