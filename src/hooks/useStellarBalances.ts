@@ -3,7 +3,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Horizon } from "@stellar/stellar-sdk";
 import { useWindowVisibility } from "./useWindowVisibility";
-import { getStellarNetworkKey, STELLAR_BALANCE_POLL_MS } from "@/lib/getStellarBalance";
+import {
+  getHorizonServerUrl,
+  STELLAR_BALANCE_POLL_MS,
+} from "@/lib/getStellarBalance";
 
 export const STELLAR_BALANCES_QUERY_KEY = "stellarBalances";
 
@@ -11,12 +14,6 @@ interface UseStellarBalancesResult {
   balances: Map<string, number> | null;
   isLoading: boolean;
   error: Error | null;
-}
-
-function getHorizonServerUrl(): string {
-  return getStellarNetworkKey() === "testnet"
-    ? "https://horizon-testnet.stellar.org"
-    : "https://horizon.stellar.org";
 }
 
 async function getStellarBalances(publicKey: string): Promise<Map<string, number>> {

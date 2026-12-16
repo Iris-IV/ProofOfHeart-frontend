@@ -6,7 +6,11 @@ export function getStellarNetworkKey(): string {
   return passphrase.toLowerCase().includes("test") ? "testnet" : "mainnet";
 }
 
-function getHorizonServerUrl(): string {
+export function getHorizonServerUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_HORIZON_URL?.trim();
+  if (configured) {
+    return configured;
+  }
   return getStellarNetworkKey() === "testnet"
     ? "https://horizon-testnet.stellar.org"
     : "https://horizon.stellar.org";
