@@ -406,6 +406,8 @@ async function requireExistingCreatorAccount(publicKey: string): Promise<void> {
 // Helpers — transaction building & submission
 // ---------------------------------------------------------------------------
 
+const SEND_TX_RETRY_DELAYS_MS = [100, 200, 400];
+
 export async function buildAndSubmitTransaction(
   sourcePublicKey: string,
   contractOp: xdr.Operation,
@@ -419,11 +421,11 @@ export async function buildAndSubmitTransaction(
     sourceAccount = await getCachedAccount(sourcePublicKey);
   } catch (error) {
     recordObservabilityFailure(classifyRpcFailure(error, "getAccount"), { operation });
-    // Evict any stale cache entry on failure.
     _accountCache.delete(sourcePublicKey);
     throw error;
   }
 
+  const accountSeqOnFetch = BigInt(sourceAccount.sequenceNumber());
   const txBuilder = new TransactionBuilder(sourceAccount, {
     fee: BASE_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -455,11 +457,6 @@ export async function buildAndSubmitTransaction(
     .assembleTransaction(builtTx, simulated)
     .build();
 
-  // Pause/creation checks are re-read immediately before signing. This is a
-  // second line of defence for any write path that did not render a disabled
-  // button; a failed status lookup fails closed rather than prompting a wallet.
-  // Administrative recovery/configuration transactions remain allowed to
-  // change pause state.
   const adminRecoveryOperations = new Set([
     "init",
     "unpause",
@@ -497,24 +494,61 @@ export async function buildAndSubmitTransaction(
 
   options?.onStatus?.({ phase: "submitting" });
   let submissionResult;
-  try {
-    submissionResult = await withRpcServer((server) => server.sendTransaction(signedTx));
-  } catch (error) {
-    recordObservabilityFailure(classifyRpcFailure(error, "sendTransaction"), { operation });
-    throw error;
+  let lastSubmissionError: unknown;
+
+  for (let attempt = 0; attempt <= SEND_TX_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      submissionResult = await withRpcServer((server) => server.sendTransaction(signedTx));
+      lastSubmissionError = null;
+
+      if (submissionResult.status === "TRY_AGAIN_LATER") {
+        const retryDelay = SEND_TX_RETRY_DELAYS_MS[attempt];
+        if (retryDelay !== undefined) {
+          await sleep(retryDelay);
+          continue;
+        }
+      }
+      break;
+    } catch (error) {
+      lastSubmissionError = error;
+      const retryDelay = SEND_TX_RETRY_DELAYS_MS[attempt];
+      if (retryDelay !== undefined) {
+        await sleep(retryDelay);
+        continue;
+      }
+      recordObservabilityFailure(classifyRpcFailure(error, "sendTransaction"), { operation });
+      throw error;
+    }
   }
 
-  if (submissionResult.status === "ERROR") {
-    options?.onStatus?.({ phase: "failed", rpcStatus: submissionResult.status });
+  if (lastSubmissionError) {
+    recordObservabilityFailure(classifyRpcFailure(lastSubmissionError, "sendTransaction"), {
+      operation,
+    });
+    throw lastSubmissionError;
+  }
+
+  if (submissionResult!.status === "TRY_AGAIN_LATER") {
+    recordObservabilityKind("submission_timeout", "Transaction submission timed out after retries.", {
+      operation,
+      rpcStatus: submissionResult!.status,
+    });
+    throw new Error(
+      "The network is too congested to process this transaction. Please try again in a few moments.",
+    );
+  }
+
+  if (submissionResult!.status === "ERROR") {
+    options?.onStatus?.({ phase: "failed", rpcStatus: submissionResult!.status });
     recordObservabilityKind("submission_failure", "Transaction submission failed.", {
       operation,
-      rpcStatus: submissionResult.status,
+      rpcStatus: submissionResult!.status,
     });
-    throw normalizeContractError(submissionResult, "Transaction submission failed.");
+    throw normalizeContractError(submissionResult!, "Transaction submission failed.");
   }
 
-  const txHash = submissionResult.hash;
-  options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: submissionResult.status });
+  const txHash = submissionResult!.hash;
+  options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: submissionResult!.status });
 
   const timeoutMs = options?.timeoutMs ?? 90_000;
   const startedAt = Date.now();
@@ -523,28 +557,7 @@ export async function buildAndSubmitTransaction(
   try {
     getResult = await withRpcServer((server) => server.getTransaction(txHash));
   } catch (error) {
-    recordObservabilityFailure(classifyRpcFailure(error, "getTransaction"), {
-      operation,
-      txHash,
-    });
-    throw error;
-  }
-
-  while (getResult.status === "NOT_FOUND") {
-    if (Date.now() - startedAt >= timeoutMs) {
-      options?.onStatus?.({ phase: "failed", txHash, rpcStatus: getResult.status });
-      recordObservabilityKind("confirmation_timeout", "Transaction confirmation timed out.", {
-        operation,
-        rpcStatus: getResult.status,
-        txHash,
-      });
-      throw new Error("Transaction confirmation timed out.");
-    }
-    await sleep(pollDelay);
-    pollDelay = Math.min(Math.round(pollDelay * 1.5), 6_000);
-    try {
-      getResult = await withRpcServer((server) => server.getTransaction(txHash));
-    } catch (error) {
+    if (!isConnectionError(error)) {
       recordObservabilityFailure(classifyRpcFailure(error, "getTransaction"), {
         operation,
         txHash,
@@ -553,7 +566,34 @@ export async function buildAndSubmitTransaction(
     }
   }
 
-  if (getResult.status === "FAILED") {
+  while (getResult?.status === "NOT_FOUND") {
+    if (Date.now() - startedAt >= timeoutMs) {
+      const explorerUrl = `https://stellar.expert/explorer/testnet/tx/${txHash}`;
+      const message = `Transaction confirmation timed out. The transaction may still be pending. Check the status at: ${explorerUrl}`;
+      options?.onStatus?.({ phase: "failed", txHash, rpcStatus: getResult.status });
+      recordObservabilityKind("confirmation_timeout", message, {
+        operation,
+        rpcStatus: getResult.status,
+        txHash,
+      });
+      throw new Error(message);
+    }
+    await sleep(pollDelay);
+    pollDelay = Math.min(Math.round(pollDelay * 1.5), 6_000);
+    try {
+      getResult = await withRpcServer((server) => server.getTransaction(txHash));
+    } catch (error) {
+      if (!isConnectionError(error)) {
+        recordObservabilityFailure(classifyRpcFailure(error, "getTransaction"), {
+          operation,
+          txHash,
+        });
+        throw error;
+      }
+    }
+  }
+
+  if (getResult?.status === "FAILED") {
     options?.onStatus?.({ phase: "failed", txHash, rpcStatus: getResult.status });
     recordObservabilityKind("confirmation_failed", "Transaction failed on-chain.", {
       operation,
@@ -563,9 +603,9 @@ export async function buildAndSubmitTransaction(
     throw normalizeContractError(getResult, "Transaction failed on-chain.");
   }
 
-  options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult.status });
+  options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
-  return getResult;
+  return getResult!;
 }
 
 export function emitMockLifecycle(txHash: string, options?: TransactionLifecycleOptions): string {
