@@ -14,6 +14,7 @@ import { xlmToStroops, stroopsToXlmNumber } from "@/lib/stellarAmount";
 import { formatAmount } from "@/lib/formatters";
 import { useToast } from "./ToastProvider";
 import { useWallet } from "./WalletContext";
+import { useStellarBalance } from "../hooks/useStellarBalance";
 import { usePlatformFee } from "../hooks/usePlatformFee";
 import { parseContractError } from "../utils/contractErrors";
 import { type TaxReceiptData } from "../lib/taxReceipt";
@@ -61,6 +62,7 @@ function DonationModal({ campaign, onClose, onSuccess, onRefetch }: DonationModa
   const tModal = useTranslations("DonationModal");
   const tContractErrors = useTranslations("ContractErrors");
   const { publicKey } = useWallet();
+  const { balance: walletBalance } = useStellarBalance(publicKey);
   const { isPaused, isWriteDisabled } = usePlatformStatus();
   const { limits, isLoading: limitsLoading, error: limitsError, refetch: refetchLimits } =
     useDonationLimits(campaign.id, publicKey);
@@ -559,6 +561,16 @@ function DonationModal({ campaign, onClose, onSuccess, onRefetch }: DonationModa
                   </dd>
                 </div>
               </dl>
+            )}
+
+            {amountNum > 0 && walletBalance !== null && totalWalletCost > walletBalance && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {t("insufficientBalanceWarning", {
+                  total: totalWalletCost.toLocaleString(undefined, { maximumFractionDigits: 7 }),
+                  balance: walletBalance.toLocaleString(undefined, { maximumFractionDigits: 7 }),
+                  symbol: tokenSymbol,
+                })}
+              </p>
             )}
 
             {/* Recurring donation opt-in (#671) */}
