@@ -485,6 +485,9 @@ export async function buildAndSubmitTransaction(
   });
   txBuilder.addOperation(contractOp);
   if (options?.memo) {
+    if (new TextEncoder().encode(options.memo).length > 28) {
+      throw new Error("Transaction memo exceeds the 28-byte Stellar limit.");
+    }
     txBuilder.addMemo(Memo.text(options.memo));
   }
   txBuilder.setTimeout(300);
