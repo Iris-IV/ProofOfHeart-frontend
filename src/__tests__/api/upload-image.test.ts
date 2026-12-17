@@ -14,6 +14,8 @@ const mockPinImageToIpfs = pinImageToIpfs as jest.MockedFunction<typeof pinImage
 
 function makeImageFile(name = "cover.png", type = "image/png", size = 512): File {
   const bytes = new Uint8Array(size).fill(1);
+  // Real PNG signature, so content sniffing accepts the fixture.
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   return new File([bytes], name, { type });
 }
 

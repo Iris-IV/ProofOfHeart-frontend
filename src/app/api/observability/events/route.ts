@@ -1,25 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireMetricsAuth } from "@/lib/observability/auth";
 import { ingestObservabilityEvent } from "@/lib/observability/metricsStore";
 import { createRateLimiter, rateLimitKeyFromRequest } from "@/lib/rateLimit";
 import { ObservabilityEventBodySchema } from "@/lib/schemas";
 
 const observabilityRateLimiter = createRateLimiter("observability_events", 60_000, 10);
-
-/**
- * Check x-metrics-token against METRICS_SECRET_TOKEN.
- * If the env var is not set, the endpoint is effectively disabled.
- */
-function requireMetricsAuth(req: NextRequest): NextResponse | null {
-  const secret = process.env.METRICS_SECRET_TOKEN;
-  if (!secret) {
-    return NextResponse.json({ message: "Observability is not configured" }, { status: 503 });
-  }
-  const token = req.headers.get("x-metrics-token");
-  if (!token || token !== secret) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
-  return null;
-}
 
 export async function POST(req: NextRequest) {
   const authError = requireMetricsAuth(req);
