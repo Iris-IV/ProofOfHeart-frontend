@@ -136,6 +136,7 @@
     "donateAmount": "Donate {amount} XLM",
     "platformFeeNote": "A platform fee of {feePercent} is deducted from funds when withdrawn by the creator. Your full donation goes toward the campaign total.",
     "networkFeeNote": "The estimated network fee covers Stellar ledger costs for this transaction. It is separate from the platform fee.",
+    "insufficientBalanceWarning": "Your wallet holds {balance} {symbol} but this donation requires {total} {symbol} (amount + fee). Please top up before continuing.",
     "waitingSignature": "Waiting for Freighter signature…",
     "waitingConfirmation": "Waiting for ledger confirmation…",
     "submitting": "Submitting transaction to the network…",
