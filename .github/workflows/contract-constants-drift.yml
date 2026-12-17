@@ -1,0 +1,40 @@
+name: Contract Constants Drift
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/utils/feeConstants.ts"
+      - "src/lib/campaignStatusFlags.ts"
+      - "scripts/check-contract-constants.mjs"
+      - ".github/workflows/contract-constants-drift.yml"
+  pull_request:
+    paths:
+      - "src/utils/feeConstants.ts"
+      - "src/lib/campaignStatusFlags.ts"
+      - "scripts/check-contract-constants.mjs"
+      - ".github/workflows/contract-constants-drift.yml"
+  # Also run once a day so upstream contract changes are caught even when
+  # the frontend is idle.
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-constants:
+    name: Check frontend constants against ProofOfHeart-stellar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check contract constant parity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-contract-constants.mjs
