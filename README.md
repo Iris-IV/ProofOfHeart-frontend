@@ -228,6 +228,35 @@ resuming shows the latest entries. Mock mode displays an explicit notice instead
 of simulated donations. Connection failures retain existing entries while the
 subscription retries.
 
+## Local-only data
+
+Several features persist state exclusively in the browser's `localStorage`.
+This data is **never sent to any server or written to the blockchain**; it
+lives on the device where it was written and is lost if the user clears their
+browser storage or switches devices.
+
+| Data | localStorage key | Source file |
+| ---- | ---------------- | ----------- |
+| Followed creators | `poh_followed_creators_<walletAddress>` | `src/hooks/useFollowedCreators.ts` |
+| Recurring donation schedules | `poh_recurring_donations` | `src/lib/recurringDonations.ts` |
+| Creator profile metadata (bio, links) | `poh:creator-profile:v1:<walletAddress>` | `src/lib/creatorProfile.ts` |
+| Wallet transaction log | `proof_of_heart_wallet_tx_log_v1` | `src/lib/transactionLog.ts` |
+| Admin audit log | `proof_of_heart_admin_audit_log_v1` | `src/lib/adminLog.ts` |
+| Onboarding tour dismissed state | `onboarding_tour_dismissed` | `src/hooks/useOnboardingTour.ts` |
+| Notification preferences | `notif_prefs_<walletAddress>` | `src/lib/preferences.ts` |
+| Pending token-update proposal (admin) | `proof-of-heart.pending-token-update` | `src/components/admin/ContractOperationsSection.tsx` |
+| Wallet connection preference | `stellar_wallet_preference` | `src/lib/stellar.ts` |
+| Theme / high-contrast setting | `theme`, `highContrast` | `src/lib/preferences.ts` |
+| Explore layout density | `explore-density` | `src/lib/explorePreferences.ts` |
+| Soroban event cursor | `soroban_cursor_<contractAddress>` | `src/lib/eventSubscriber.ts` |
+
+> **Implications for contributors**
+>
+> - Tests that exercise these features must mock `localStorage` or use a
+>   `jsdom` environment — there is no server-side storage to seed.
+> - Clearing `localStorage` in the browser resets all of the above.
+> - In a multi-device or incognito session, this data is not available.
+
 ## Logging utilities
 
 Shared local-storage log helpers centralize read/write, timestamping and
