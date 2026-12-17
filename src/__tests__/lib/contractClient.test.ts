@@ -872,6 +872,88 @@ describe("contractClient", () => {
       expect(stats.totalAmountRaised).toBe(BigInt(9_000_000_000));
       expect(methodsCalled(mockServer)).toEqual(["get_platform_stats"]);
     });
+
+    it("getPlatformStats surfaces the contract's stats_are_partial flag when counters are inconsistent", async () => {
+      const { module, mockServer } = await loadClient({ useMocks: false });
+      const scVal = makeScValHelpers();
+      mockServer.simulateTransaction.mockImplementation(() => ({
+        result: {
+          retval: scVal.map({
+            total_campaigns: scVal.u32(7),
+            active_campaigns: scVal.u32(5),
+            verified_campaigns: scVal.u32(4),
+            cancelled_campaigns: scVal.u32(1),
+            total_amount_raised: scVal.bigint(1_234_567_890),
+            stats_are_partial: scVal.bool(true),
+          }),
+        },
+      }));
+
+      const stats = await module.getPlatformStats();
+
+      expect(stats).toEqual({
+        totalCampaigns: 7,
+        activeCampaigns: 5,
+        verifiedCampaigns: 4,
+        cancelledCampaigns: 1,
+        totalAmountRaised: BigInt(1_234_567_890),
+        statsArePartial: true,
+      });
+      expect(methodsCalled(mockServer)).toEqual(["get_platform_stats"]);
+    });
+
+    it("getPlatformStats defaults statsArePartial to false when the contract omits the flag", async () => {
+      const { module, mockServer } = await loadClient({ useMocks: false });
+      const scVal = makeScValHelpers();
+      mockServer.simulateTransaction.mockImplementation(() => ({
+        result: {
+          retval: scVal.map({
+            total_campaigns: scVal.u32(3),
+            active_campaigns: scVal.u32(3),
+            verified_campaigns: scVal.u32(0),
+            cancelled_campaigns: scVal.u32(0),
+            total_amount_raised: scVal.bigint(0),
+          }),
+        },
+      }));
+
+      const stats = await module.getPlatformStats();
+
+      expect(stats.statsArePartial).toBe(false);
+    });
+  });
+
+  describe("expectedMilestonePayout mirrors the contract's release math", () => {
+    it("ceils the platform fee so the platform never under-charges", async () => {
+      const { module } = await loadClient({ useMocks: true });
+      // 100 stroops raised with a 300 bps (3%) fee: exact fee is 3 stroops.
+      expect(module.expectedMilestonePayout(BigInt(100), 10_000, 300)).toBe(BigInt(97));
+    });
+
+    it("floors the claim so the creator never over-receives on inexact splits", async () => {
+      const { module } = await loadClient({ useMocks: true });
+      // After a 3% fee on 1000 stroops: 970 remain; a 3333 bps payout of 970
+      // is 323.2 stroops — the contract floors to 323.
+      expect(module.expectedMilestonePayout(BigInt(1000), 3_333, 300)).toBe(BigInt(323));
+    });
+
+    it("returns the full post-fee amount for a 100% payout", async () => {
+      const { module } = await loadClient({ useMocks: true });
+      expect(module.expectedMilestonePayout(BigInt(10_000), 10_000, 250)).toBe(BigInt(9_750));
+    });
+
+    it("pays nothing when either bps value or the raised amount is zero", async () => {
+      const { module } = await loadClient({ useMocks: true });
+      expect(module.expectedMilestonePayout(BigInt(10_000), 0, 300)).toBe(BigInt(0));
+      expect(module.expectedMilestonePayout(BigInt(0), 5_000, 300)).toBe(BigInt(0));
+    });
+
+    it("ceils the fee for amounts where the exact fee is fractional", async () => {
+      const { module } = await loadClient({ useMocks: true });
+      // 33 stroops at 300 bps: exact fee is 0.99 stroops, ceiled to 1;
+      // the remaining 32 stroops go to a full payout.
+      expect(module.expectedMilestonePayout(BigInt(33), 10_000, 300)).toBe(BigInt(32));
+    });
   });
 
   describe("on-chain bookmarks and creator revenue claim", () => {
