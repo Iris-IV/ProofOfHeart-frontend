@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Comment } from "@/types";
 import { getCommentRepository } from "@/lib/commentRepository";
-import { createRateLimiter } from "@/lib/rateLimit";
+import { createRateLimiter, getClientIp } from "@/lib/rateLimit";
 import { CreateCommentBodySchema } from "@/lib/schemas";
 import { hashComment } from "@/lib/commentHash";
 import { filterCensuredComments } from "@/lib/commentCensure";
+import { verifyCommentSignature } from "@/lib/commentSignature";
 
 const PAGE_SIZE = 20;
 
@@ -17,7 +18,7 @@ export async function GET(
 ) {
   const { campaignId: campaignIdStr } = await params;
   const campaignId = parseInt(campaignIdStr, 10);
-  if (isNaN(campaignId)) {
+  if (isNaN(campaignId) || campaignId < 1) {
     return NextResponse.json({ message: "Invalid campaign ID" }, { status: 400 });
   }
 
@@ -49,7 +50,7 @@ export async function POST(
 ) {
   const { campaignId: campaignIdStr } = await params;
   const campaignId = parseInt(campaignIdStr, 10);
-  if (isNaN(campaignId)) {
+  if (isNaN(campaignId) || campaignId < 1) {
     return NextResponse.json({ message: "Invalid campaign ID" }, { status: 400 });
   }
 
@@ -69,9 +70,22 @@ export async function POST(
     );
   }
 
-  const { content, authorAddress, timestamp, parentId, signature } = parsed.data;
+  const { content, authorAddress, timestamp, nonce, parentId, signature } = parsed.data;
 
-  const rateLimitKey = `${authorAddress}:${campaignId}`;
+  const verification = await verifyCommentSignature({
+    campaignId,
+    content: content.trim(),
+    authorAddress,
+    timestamp,
+    nonce,
+    signature,
+  });
+  if (!verification.ok) {
+    const status = verification.reason === "replayed_nonce" ? 409 : 401;
+    return NextResponse.json({ message: `Comment rejected: ${verification.reason}` }, { status });
+  }
+
+  const rateLimitKey = getClientIp(req);
   if (!(await commentRateLimiter.check(rateLimitKey))) {
     return NextResponse.json(
       { message: "Too many requests. Please wait before posting again." },
@@ -82,15 +96,12 @@ export async function POST(
   const repository = getCommentRepository();
   const existing = await repository.list(campaignId);
 
-  const resolvedTimestamp =
-    typeof timestamp === "number" ? timestamp : 1700000000000 + existing.length * 1000;
-
   const comment: Comment = {
     id: `comment-${campaignId}-${existing.length + 1}`,
     campaignId,
     content: content.trim(),
     authorAddress,
-    timestamp: resolvedTimestamp,
+    timestamp,
     parentId: parentId ?? null,
     signature,
     isPinned: false,
@@ -99,7 +110,7 @@ export async function POST(
       campaignId,
       content: content.trim(),
       authorAddress,
-      timestamp: resolvedTimestamp,
+      timestamp,
     }),
   };
 

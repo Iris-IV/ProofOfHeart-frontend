@@ -18,7 +18,7 @@ export async function POST(
 ) {
   const { campaignId: campaignIdStr, commentId } = await params;
   const campaignId = parseInt(campaignIdStr, 10);
-  if (isNaN(campaignId)) {
+  if (isNaN(campaignId) || campaignId < 1) {
     return NextResponse.json({ message: "Invalid campaign ID" }, { status: 400 });
   }
 

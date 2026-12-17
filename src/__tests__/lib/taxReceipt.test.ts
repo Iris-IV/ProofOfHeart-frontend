@@ -159,7 +159,12 @@ describe("downloadTaxReceipt", () => {
   });
 
   it("opens the receipt, prints from the opener and revokes the URL after load", async () => {
-    const popup = { focus: jest.fn(), print: jest.fn(), onload: null as null | (() => void) };
+    const popup = {
+      focus: jest.fn(),
+      print: jest.fn(),
+      onload: null as null | (() => void),
+      opener: window as Window | null,
+    };
     openSpy.mockReturnValue(popup);
 
     downloadTaxReceipt(DATA);
@@ -177,6 +182,20 @@ describe("downloadTaxReceipt", () => {
 
     jest.advanceTimersByTime(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:receipt");
+  });
+
+  it("nulls out window.opener on the pop-up (#2018)", () => {
+    const popup = {
+      focus: jest.fn(),
+      print: jest.fn(),
+      onload: null as null | (() => void),
+      opener: window as Window | null,
+    };
+    openSpy.mockReturnValue(popup);
+
+    downloadTaxReceipt(DATA);
+
+    expect(popup.opener).toBeNull();
   });
 
   it("revokes the URL immediately when the pop-up is blocked", () => {

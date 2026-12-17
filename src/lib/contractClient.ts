@@ -2415,6 +2415,8 @@ export async function claimRefund(
       action: "claim_refund",
       txHash: txResult.txHash,
     });
+    clearContractCacheByMethod("get_contribution");
+    clearContractCacheByMethod("get_campaign");
     return txResult.txHash;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -2447,6 +2449,12 @@ export async function depositRevenue(
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
       ...options,
       operation: "deposit_revenue",
+    });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "deposit_revenue",
+      txHash: txResult.txHash,
     });
     return txResult.txHash;
   } catch (err) {
@@ -2543,6 +2551,12 @@ async function submitBookmarkTx(
       operation: method,
     });
     clearBookmarkCache();
+    appendWalletTransaction({
+      walletAddress: user,
+      campaignId: 0,
+      action: method,
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
     throw toContractCallError(err);
@@ -2672,6 +2686,12 @@ export async function verifyCampaign(
       ...options,
       operation: "verify_campaign",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "verify_campaign",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
     throw toContractCallError(err);
@@ -2695,6 +2715,12 @@ export async function updatePlatformFee(
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
       ...options,
       operation: "update_platform_fee",
+    });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId: 0,
+      action: "update_platform_fee",
+      txHash: txResult.txHash,
     });
     return txResult.txHash;
   } catch (err) {
@@ -3045,6 +3071,7 @@ export async function voteOnCampaign(
   approve: boolean,
   options?: TransactionLifecycleOptions,
 ): Promise<string> {
+  validateStellarAddress(voter);
   if (USE_MOCKS) {
     return emitMockLifecycle(
       `mock_tx_vote_${campaignId}_${approve ? "approve" : "reject"}`,
