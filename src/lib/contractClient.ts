@@ -497,6 +497,9 @@ export async function buildAndSubmitTransaction(
   });
   txBuilder.addOperation(contractOp);
   if (options?.memo) {
+    if (new TextEncoder().encode(options.memo).length > 28) {
+      throw new Error("Transaction memo exceeds the 28-byte Stellar limit.");
+    }
     txBuilder.addMemo(Memo.text(options.memo));
   }
   txBuilder.setTimeout(300);
@@ -555,6 +558,11 @@ export async function buildAndSubmitTransaction(
       networkPassphrase: NETWORK_PASSPHRASE,
     });
   } catch (error) {
+    // TransactionBuilder.build() already incremented the account's in-memory
+    // sequence. If signing is rejected the transaction is never submitted, so
+    // the network sequence hasn't moved. Evict the cache so the next attempt
+    // fetches the true on-chain sequence instead of the stale bumped one.
+    _accountCache.delete(sourcePublicKey);
     wrapFreighterError(error);
   }
 

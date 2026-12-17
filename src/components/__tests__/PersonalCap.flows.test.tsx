@@ -85,4 +85,34 @@ describe("PersonalCap", () => {
       "GABC123456789012345678901234567890123456789012345678901234567890",
     );
   });
+
+  it("calls remove_personal_cap (not setPersonalCap) when the user has already contributed (#1947)", async () => {
+    // Before the fix, handleRemoveCap called setPersonalCap(campaignId, wallet, 0n),
+    // which the contract rejects for contributors. This test asserts the correct
+    // contract function is called regardless of the current contribution amount.
+    mockPersonalCap = BigInt(50_000_000); // 5 XLM cap
+    mockContribution = BigInt(20_000_000); // 2 XLM already contributed
+    const user = userEvent.setup();
+    render(<PersonalCap campaignId={3} />);
+
+    await user.click(screen.getByRole("button", { name: "removeCap" }));
+
+    expect(mockRemovePersonalCap).toHaveBeenCalledWith(
+      3,
+      "GABC123456789012345678901234567890123456789012345678901234567890",
+    );
+    expect(mockSetPersonalCap).not.toHaveBeenCalled();
+  });
+
+  it("shows success toast after remove and refetches the cap", async () => {
+    mockPersonalCap = BigInt(10_000_000);
+    mockRemovePersonalCap.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<PersonalCap campaignId={5} />);
+
+    await user.click(screen.getByRole("button", { name: "removeCap" }));
+
+    expect(showSuccess).toHaveBeenCalledWith("capRemovedSuccess");
+    expect(mockRefetchCap).toHaveBeenCalled();
+  });
 });

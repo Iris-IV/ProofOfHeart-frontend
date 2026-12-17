@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   contribute as submitContribution,
   getContribution,
+  getLifetimeContribution,
   type TransactionLifecycleOptions,
 } from "../lib/contractClient";
 import type { Campaign } from "../types";
@@ -105,5 +106,39 @@ export function useContribution(campaignId: number | string, userAddress: string
       resetContributionError: reset,
     }),
     [data, isLoading, mutateAsync, isPending, error, reset],
+  );
+}
+
+/**
+ * Reads the connected wallet's *lifetime* contribution to a campaign.
+ *
+ * Unlike `useContribution`, this value includes refunded contributions and
+ * never decreases. The personal-cap contract rule requires
+ * `cap >= lifetime_contribution`, so this is the value to compare against
+ * when validating a proposed cap (#1949).
+ */
+export function useLifetimeContribution(
+  campaignId: number | string,
+  userAddress: string | null,
+) {
+  const id = typeof campaignId === "string" ? parseInt(campaignId, 10) : campaignId;
+  const queryKey = useMemo(
+    () => ["lifetime-contribution", id, userAddress] as const,
+    [id, userAddress],
+  );
+
+  const { data, isLoading } = useQuery<bigint, Error>({
+    queryKey,
+    queryFn: () => getLifetimeContribution(id, userAddress!),
+    enabled: !!userAddress && Number.isFinite(id),
+    staleTime: 30_000,
+  });
+
+  return useMemo(
+    () => ({
+      lifetimeContribution: data ?? BigInt(0),
+      isLoadingLifetime: isLoading,
+    }),
+    [data, isLoading],
   );
 }
