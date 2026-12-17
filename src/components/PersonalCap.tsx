@@ -5,7 +5,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { formatNumber } from "@/lib/formatters";
 import { removePersonalCap, setPersonalCap } from "../lib/contractClient";
 import { usePersonalCap } from "../hooks/usePersonalCap";
-import { useContribution } from "../hooks/useContribution";
+import { useContribution, useLifetimeContribution } from "../hooks/useContribution";
 import { useWallet } from "./WalletContext";
 import { useToast } from "./ToastProvider";
 import { stroopsToXlmNumber, xlmToStroops } from "../lib/stellarAmount";
@@ -31,6 +31,10 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
     campaignId,
     userWalletAddress,
   );
+  const { lifetimeContribution, isLoadingLifetime } = useLifetimeContribution(
+    campaignId,
+    userWalletAddress,
+  );
 
   const [capInput, setCapInput] = useState("");
   const [isSetting, setIsSetting] = useState(false);
@@ -38,6 +42,7 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
 
   const currentCapXlm = stroopsToXlmNumber(personalCap);
   const currentContributionXlm = stroopsToXlmNumber(contribution);
+  const lifetimeContributionXlm = stroopsToXlmNumber(lifetimeContribution);
   const hasCap = personalCap > BigInt(0);
   const localizeContractError = useCallback(
     (message: string): string =>
@@ -53,8 +58,12 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
     return num;
   })();
 
+  // The contract requires cap >= lifetime_contribution (includes refunds).
+  // Comparing against current contribution would allow a cap the contract rejects (#1949).
   const isBelowContribution =
-    parsedInput !== null && contribution > BigInt(0) && parsedInput < currentContributionXlm;
+    parsedInput !== null &&
+    lifetimeContribution > BigInt(0) &&
+    parsedInput < lifetimeContributionXlm;
   const formatXlm = useCallback(
     (value: number) => formatNumber(value, locale, { maximumFractionDigits: 7 }),
     [locale],
@@ -126,7 +135,7 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
   ]);
 
   if (!userWalletAddress) return null;
-  if (isLoading || isLoadingContribution) {
+  if (isLoading || isLoadingContribution || isLoadingLifetime) {
     return (
       <div className="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-5">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 mb-3">{t("title")}</h2>
@@ -195,7 +204,7 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
         {isBelowContribution && (
           <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-2.5">
             <p className="text-xs text-amber-700 dark:text-amber-300">
-              {t("capBelowContribution", { amount: formatXlm(currentContributionXlm) })}
+              {t("capBelowContribution", { amount: formatXlm(lifetimeContributionXlm) })}
             </p>
           </div>
         )}
