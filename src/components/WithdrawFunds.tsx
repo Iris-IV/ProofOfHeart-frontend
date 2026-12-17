@@ -141,10 +141,16 @@ export default function WithdrawFunds({
             ? t("disabledStillActive")
             : null;
 
-  const totalRaised = stroopsToXlmNumber(campaign.amount_raised);
-  const feeAmount = totalRaised * (platformFeeBps / 10000);
-  const creatorAmount = totalRaised - feeAmount;
-  const feePct = basisPointsToPercentage(platformFeeBps);
+  const effectiveRaised = campaign.effective_amount_raised ?? campaign.amount_raised;
+  const feeBps = campaign.fee_override ?? platformFeeBps;
+
+  const feeAmount_stroops = (effectiveRaised * BigInt(feeBps) + BigInt(9999)) / BigInt(10000);
+  const creatorAmount_stroops = effectiveRaised - feeAmount_stroops;
+
+  const totalRaised = stroopsToXlmNumber(effectiveRaised);
+  const feeAmount = stroopsToXlmNumber(feeAmount_stroops);
+  const creatorAmount = stroopsToXlmNumber(creatorAmount_stroops);
+  const feePct = basisPointsToPercentage(feeBps);
 
   const formatXlm = (value: number) =>
     formatNumber(value, locale, { maximumFractionDigits: 2, minimumFractionDigits: 0 });

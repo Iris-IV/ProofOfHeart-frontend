@@ -21,6 +21,7 @@ import {
   isSafeProfileLink,
   parseCreatorProfile,
   saveCreatorProfile,
+  loadCreatorProfile,
   type CreatorProfile,
 } from "@/lib/creatorProfile";
 import { getRawItem } from "@/lib/localStorageStore";
@@ -51,14 +52,25 @@ export default function CreatorProfileHeader({
     () => null,
   );
   const saved = useMemo(() => parseCreatorProfile(raw), [raw]);
+  const [serverProfile, setServerProfile] = useState<CreatorProfile | null>(null);
   const [draft, setDraft] = useState<CreatorProfile>(EMPTY_CREATOR_PROFILE);
   const [editing, setEditing] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const readerRef = useRef<FileReader | null>(null);
+
   useEffect(() => () => readerRef.current?.abort(), []);
-  const profile = editing ? draft : saved;
+
+  useEffect(() => {
+    void (async () => {
+      const profile = await loadCreatorProfile(address);
+      setServerProfile(profile);
+    })();
+  }, [address]);
+
+  const profile = editing ? draft : serverProfile ?? saved;
   const fieldClass =
     "tap-target focus-ring w-full rounded-control border border-zinc-300 bg-white px-3 py-2 text-base text-zinc-900 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-50";
 
@@ -183,19 +195,25 @@ export default function CreatorProfileHeader({
             className="mt-6 space-y-4 border-t border-zinc-200 pt-6 dark:border-zinc-700"
             onSubmit={(event) => {
               event.preventDefault();
-              if (reading) return;
+              if (reading || isSaving) return;
               if (PROFILE_LINKS.some((name) => !isSafeProfileLink(draft.links[name].trim()))) {
                 setError(t("invalidLink"));
                 return;
               }
-              try {
-                saveCreatorProfile(address, draft);
-                setEditing(false);
-                setError(null);
-                setSavedNotice(true);
-              } catch {
-                setError(t("saveError"));
-              }
+              setIsSaving(true);
+              void (async () => {
+                try {
+                  await saveCreatorProfile(address, draft);
+                  setServerProfile(draft);
+                  setEditing(false);
+                  setError(null);
+                  setSavedNotice(true);
+                } catch {
+                  setError(t("saveError"));
+                } finally {
+                  setIsSaving(false);
+                }
+              })();
             }}
           >
             <p className="text-sm text-zinc-600 dark:text-zinc-300">{t("localOnly")}</p>
@@ -275,10 +293,10 @@ export default function CreatorProfileHeader({
             <div className="flex flex-wrap gap-3">
               <button
                 type="submit"
-                disabled={reading}
+                disabled={reading || isSaving}
                 className="tap-target focus-ring rounded-control bg-brand px-5 py-2 text-sm font-semibold text-white transition-colors duration-[140ms] hover:bg-brand-strong disabled:opacity-50 motion-reduce:transition-none"
               >
-                {reading ? t("reading") : t("save")}
+                {reading ? t("reading") : isSaving ? t("saving") : t("save")}
               </button>
               <button
                 type="button"
