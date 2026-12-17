@@ -593,10 +593,12 @@ export async function buildAndSubmitTransaction(
     recordObservabilityFailure(classifyRpcFailure(lastSubmissionError, "sendTransaction"), {
       operation,
     });
-    throw lastSubmissionError;
+    throw lastSubmissionError instanceof Error
+      ? lastSubmissionError
+      : new Error("Transaction submission failed.");
   }
 
-  const submissionStatus = submissionResult!.status;
+  const submissionStatus = submissionResult.status;
 
   // Retries are exhausted. Do not poll — the node never accepted the envelope.
   if (submissionStatus === "TRY_AGAIN_LATER") {
@@ -621,7 +623,7 @@ export async function buildAndSubmitTransaction(
       operation,
       rpcStatus: submissionStatus,
     });
-    throw normalizeContractError(submissionResult!, "Transaction submission failed.");
+    throw normalizeContractError(submissionResult, "Transaction submission failed.");
   }
 
   // PENDING: accepted into the mempool. DUPLICATE: this envelope was already
@@ -631,7 +633,7 @@ export async function buildAndSubmitTransaction(
     throw new Error(`Unexpected transaction submission status: ${submissionStatus}`);
   }
 
-  const txHash = submissionResult!.hash;
+  const txHash = submissionResult.hash;
   if (!txHash) {
     options?.onStatus?.({ phase: "failed", rpcStatus: submissionStatus });
     throw new Error("Transaction submission did not return a hash.");
@@ -694,7 +696,7 @@ export async function buildAndSubmitTransaction(
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
   invalidateViewsAfterWrite(operation);
-  return getResult!;
+  return getResult;
 }
 
 export function emitMockLifecycle(txHash: string, options?: TransactionLifecycleOptions): string {
