@@ -37,7 +37,8 @@ export function useUnverifiedCampaignsCount(): UseUnverifiedCampaignsCountResult
     queryKey: ["unverifiedCampaignsCount"],
     queryFn: countUnverifiedCampaigns,
     staleTime: POLL_INTERVAL,
-    refetchInterval: POLL_INTERVAL,
+    refetchInterval: false,
+    refetchIntervalInBackground: false,
     retry: 1,
     retryDelay: RETRY_DELAY_MS,
   });
