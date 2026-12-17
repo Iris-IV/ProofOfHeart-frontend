@@ -1,13 +1,16 @@
-import {
-  Contract,
-  nativeToScVal,
-} from "@stellar/stellar-sdk";
+import { Contract, nativeToScVal } from "@stellar/stellar-sdk";
 import { getSignerAddress } from "./walletSigner";
-import { parseContractError } from "../utils/contractErrors";
-import { buildAndSubmitTransaction, emitMockLifecycle, TransactionLifecycleOptions, clearContractCacheByMethod } from "./contractClient";
+import { toContractCallError } from "../utils/contractErrors";
+import {
+  buildAndSubmitTransaction,
+  emitMockLifecycle,
+  TransactionLifecycleOptions,
+  clearContractCacheByMethod,
+} from "./contractClient";
 
 const USE_MOCKS = typeof process !== "undefined" && process.env.NEXT_PUBLIC_USE_MOCKS === "true";
-const CONTRACT_ADDRESS = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS ?? process.env.NEXT_PUBLIC_CONTRACT_ID ?? "";
+const CONTRACT_ADDRESS =
+  process.env.NEXT_PUBLIC_CONTRACT_ADDRESS ?? process.env.NEXT_PUBLIC_CONTRACT_ID ?? "";
 
 export async function setVotingParams(
   quorum: number,
@@ -38,7 +41,7 @@ export async function setVotingParams(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -54,10 +57,7 @@ export async function setMinVotingBalance(
 
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
-  const op = contract.call(
-    "set_min_voting_balance",
-    nativeToScVal(balance, { type: "i128" }),
-  );
+  const op = contract.call("set_min_voting_balance", nativeToScVal(balance, { type: "i128" }));
 
   try {
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
@@ -66,7 +66,7 @@ export async function setMinVotingBalance(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -99,7 +99,7 @@ export async function setCategoryVotingThreshold(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -127,7 +127,7 @@ export async function removeCategoryVotingThreshold(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -139,8 +139,7 @@ export async function purgeVotingState(
 
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
-  const args =
-    beforeId !== undefined ? [nativeToScVal(beforeId, { type: "u32" })] : [];
+  const args = beforeId !== undefined ? [nativeToScVal(beforeId, { type: "u32" })] : [];
   const op = contract.call("purge_voting_state", ...args);
 
   try {
@@ -153,6 +152,6 @@ export async function purgeVotingState(
     clearContractCacheByMethod("get_vote");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }

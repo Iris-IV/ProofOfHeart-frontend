@@ -31,20 +31,15 @@ import {
   type SpecCampaignReserve,
   type SpecPlatformStats,
 } from "./generated/client";
+import { Campaign, Category, deriveStatus, Milestone, ContractMilestone } from "../types";
 import {
-  Campaign,
-  Category,
-  deriveStatus,
-  Milestone,
-  ContractMilestone,
-} from "../types";
-import {
-  parseContractError,
   getContractErrorCode,
   normalizeContractError,
   ContractError,
   ContractErrorException,
+  toContractCallError,
 } from "../utils/contractErrors";
+import { recommendedInclusionFeeStroops } from "./feeEstimation";
 import { wrapFreighterError } from "../utils/freighterErrors";
 import {
   validateStellarAddress,
@@ -89,6 +84,10 @@ export interface TransactionLifecycleUpdate {
   phase: TransactionLifecyclePhase;
   txHash?: string;
   rpcStatus?: string;
+  /** Total transaction fee cap, in stroops, available before signing. */
+  feeStroops?: bigint;
+  /** Inclusion-fee bid selected from recent Soroban fee stats. */
+  inclusionFeeStroops?: bigint;
 }
 
 export interface TransactionLifecycleOptions {
@@ -173,11 +172,12 @@ const VIEW_SOURCE_ACCOUNT = new Account(
 const DEFAULT_CACHE_TTL_MS = 30_000;
 
 /**
- * Generates a cache key from method name and arguments.
+ * Generates a cache key from the contract/network identity, method, and args.
+ * Keep the method first so method-scoped invalidation remains cheap.
  */
 function getCacheKey(method: string, args: xdr.ScVal[]): string {
   const argsStr = args.map((arg) => arg.toXDR().toString("base64")).join(",");
-  return `${method}:${argsStr}`;
+  return `${method}:${CONTRACT_ADDRESS}:${NETWORK_PASSPHRASE}:${argsStr}`;
 }
 
 /**
@@ -233,6 +233,19 @@ const WRITE_INVALIDATED_VIEWS: Record<string, readonly string[]> = {
   set_personal_cap: ["get_personal_cap"],
   remove_personal_cap: ["get_personal_cap"],
   claim_reserve: ["get_campaign_reserve", "get_campaign"],
+  cancel_campaign: [
+    "get_campaign",
+    "get_campaign_count",
+    "list_campaigns",
+    "get_campaigns_by_category",
+    "get_creator_campaigns",
+    "get_platform_stats",
+    "get_platform_report",
+    "get_creator_stats",
+    "get_contributor_portfolio",
+    "get_campaign_stats",
+    "get_total_contributors_count",
+  ],
   update_platform_fee: ["get_platform_fee"],
 };
 
@@ -276,7 +289,12 @@ const CONNECTION_ERROR_CODES = new Set([
 ]);
 
 /** Messages fetch uses for network failures. They only count on a TypeError, never on contract text. */
-const FETCH_TYPE_ERROR_MESSAGES = ["fetch failed", "failed to fetch", "networkerror", "load failed"];
+const FETCH_TYPE_ERROR_MESSAGES = [
+  "fetch failed",
+  "failed to fetch",
+  "networkerror",
+  "load failed",
+];
 
 /**
  * True when the failure is a transport problem: a socket error code, a fetch TypeError, or an
@@ -352,6 +370,18 @@ async function withRpcServer<T>(fn: (server: rpc.Server) => Promise<T>): Promise
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Read a bounded Soroban inclusion bid, falling back to the protocol floor. */
+async function getSorobanInclusionFeeBid(): Promise<bigint> {
+  try {
+    const stats = await withRpcServer((server) => server.getFeeStats());
+    return recommendedInclusionFeeStroops(stats);
+  } catch {
+    // Fee stats are advisory. A temporary stats failure must not prevent a
+    // wallet from signing; the protocol minimum remains valid.
+    return BigInt(BASE_FEE);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -443,9 +473,14 @@ export async function buildAndSubmitTransaction(
     throw error;
   }
 
-  const accountSeqOnFetch = BigInt(sourceAccount.sequenceNumber());
+  const inclusionFeeBid = await getSorobanInclusionFeeBid();
+  options?.onStatus?.({
+    phase: "building",
+    inclusionFeeStroops: inclusionFeeBid,
+  });
+
   const txBuilder = new TransactionBuilder(sourceAccount, {
-    fee: BASE_FEE,
+    fee: inclusionFeeBid.toString(),
     networkPassphrase: NETWORK_PASSPHRASE,
   });
   txBuilder.addOperation(contractOp);
@@ -471,9 +506,7 @@ export async function buildAndSubmitTransaction(
     throw simulationError;
   }
 
-  const preparedTx = rpc
-    .assembleTransaction(builtTx, simulated)
-    .build();
+  const preparedTx = rpc.assembleTransaction(builtTx, simulated).build();
 
   const adminRecoveryOperations = new Set([
     "init",
@@ -498,7 +531,12 @@ export async function buildAndSubmitTransaction(
     }
   }
 
-  options?.onStatus?.({ phase: "signing" });
+  const feeStroops = BigInt(preparedTx.fee);
+  options?.onStatus?.({
+    phase: "signing",
+    feeStroops,
+    inclusionFeeStroops: inclusionFeeBid,
+  });
   let signedTxXdr: string;
   try {
     signedTxXdr = await signTransactionXdr(preparedTx.toXDR(), {
@@ -547,10 +585,14 @@ export async function buildAndSubmitTransaction(
   }
 
   if (submissionResult!.status === "TRY_AGAIN_LATER") {
-    recordObservabilityKind("submission_timeout", "Transaction submission timed out after retries.", {
-      operation,
-      rpcStatus: submissionResult!.status,
-    });
+    recordObservabilityKind(
+      "submission_timeout",
+      "Transaction submission timed out after retries.",
+      {
+        operation,
+        rpcStatus: submissionResult!.status,
+      },
+    );
     throw new Error(
       "The network is too congested to process this transaction. Please try again in a few moments.",
     );
@@ -628,8 +670,9 @@ export async function buildAndSubmitTransaction(
 }
 
 export function emitMockLifecycle(txHash: string, options?: TransactionLifecycleOptions): string {
-  options?.onStatus?.({ phase: "building", txHash });
-  options?.onStatus?.({ phase: "signing", txHash });
+  const feeStroops = BigInt(BASE_FEE);
+  options?.onStatus?.({ phase: "building", txHash, inclusionFeeStroops: feeStroops });
+  options?.onStatus?.({ phase: "signing", txHash, feeStroops, inclusionFeeStroops: feeStroops });
   options?.onStatus?.({ phase: "submitting", txHash });
   options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: "SUCCESS" });
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: "SUCCESS" });
@@ -1091,11 +1134,7 @@ export async function listCampaigns({
       : allCampaigns;
     const hasMore = filtered ? nextIndex < allFiltered.length : nextIndex < allCampaigns.length;
 
-    const nextCursor = hasMore
-      ? filtered
-        ? nextIndex
-        : nextIndex + 1
-      : null;
+    const nextCursor = hasMore ? (filtered ? nextIndex : nextIndex + 1) : null;
 
     return { campaigns, nextCursor };
   }
@@ -1119,7 +1158,7 @@ export async function listCampaigns({
     const exhausted = indexed.length < pageLimit || page.next <= position;
     return { campaigns, nextCursor: exhausted ? null : page.next };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1156,7 +1195,7 @@ export async function getPlatformStats(): Promise<ContractPlatformStats> {
       statsArePartial: stats.stats_are_partial,
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1208,7 +1247,7 @@ export async function getPlatformReport(): Promise<ContractPlatformReport> {
       token: Address.fromScVal(field("token")).toString(),
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1243,7 +1282,7 @@ export async function getCreatorStats(creator: string): Promise<ContractCreatorS
       totalContributors: field("total_contributors").u32(),
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1307,7 +1346,7 @@ export async function getContributorPortfolio(
     });
     return { positions, nextCursor: next?.u32() ?? 0 };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1316,7 +1355,7 @@ export async function getCampaignCount(): Promise<number> {
   try {
     return await generated.getCampaignCount();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1334,7 +1373,7 @@ export async function getCampaign(id: number, fresh = false): Promise<Campaign |
   } catch (err) {
     const code = getContractErrorCode(err);
     if (code === ContractError.CampaignNotFound) return null;
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1361,7 +1400,7 @@ export async function getContribution(campaignId: number, contributor: string): 
   try {
     return await generated.getContribution(campaignId, contributor);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1384,7 +1423,7 @@ export async function getPersonalCap(
     if (!result) return BigInt(0);
     return scValToBigInt(result);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1393,7 +1432,7 @@ export async function getRevenuePool(campaignId: number): Promise<bigint> {
   try {
     return await generated.getRevenuePool(campaignId);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1402,7 +1441,7 @@ export async function getRevenueClaimed(campaignId: number, contributor: string)
   try {
     return await generated.getRevenueClaimed(campaignId, contributor);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1429,7 +1468,7 @@ export async function getMilestones(campaignId: number): Promise<ContractMilesto
       verified: m.verified,
     }));
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1444,7 +1483,7 @@ export async function isMilestoneClaimed(
   try {
     return await generated.isMilestoneClaimed(campaignId, milestoneId);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1490,7 +1529,7 @@ export async function verifyMilestone(
     clearContractCacheByMethod("get_milestones");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1522,7 +1561,7 @@ export async function claimMilestone(
     clearContractCacheByMethod("get_campaign");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1555,7 +1594,7 @@ export async function getAdmin(): Promise<string> {
   try {
     return await generated.getAdmin();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1566,7 +1605,7 @@ export async function getPendingAdmin(): Promise<string | null> {
     const result = await invokeViewMethod("get_pending_admin");
     return result && !isScValVoid(result) ? Address.fromScVal(result).toString() : null;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1581,7 +1620,7 @@ export async function getVersion(): Promise<number> {
   try {
     return await generated.getVersion();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1670,7 +1709,7 @@ export async function getPlatformFee(): Promise<number> {
   try {
     return await generated.getPlatformFee();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1698,7 +1737,7 @@ export async function init(
     const txResult = await buildAndSubmitTransaction(admin, op, { ...options, operation: "init" });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1771,7 +1810,7 @@ export async function batchContribute(
     clearContractCacheByMethod("get_contribution");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1910,7 +1949,7 @@ export async function createCampaign(
     const error = err instanceof Error ? err : new Error(String(err));
     const errorCode = getContractErrorCode(err);
     captureTransactionError("create_campaign", 0, error, errorCode ? String(errorCode) : undefined);
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1921,7 +1960,7 @@ export async function getPlatformToken(fresh = false): Promise<string> {
     if (!result || isScValVoid(result)) throw new Error("The contract returned no platform token.");
     return Address.fromScVal(result).toString();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1934,7 +1973,7 @@ export async function getTokenUpdateDelaySecs(fresh = false): Promise<number> {
     if (!Number.isSafeInteger(delay)) throw new Error("The token update delay is out of range.");
     return delay;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1947,7 +1986,7 @@ export async function isTokenAllowed(token: string, fresh = false): Promise<bool
     });
     return result?.b() ?? false;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -1992,7 +2031,7 @@ export async function getEmergencyWithdrawal(
       ),
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2008,7 +2047,7 @@ async function submitAdminOperation(
     const result = await buildAndSubmitTransaction(admin, op, { ...options, operation: method });
     return result.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2152,7 +2191,7 @@ export async function createCampaignWithToken(
     clearContractCacheByMethod("get_campaign_count");
     return { txHash: txResult.txHash, campaignId: txResult.returnValue?.u32() ?? null };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2165,7 +2204,7 @@ export async function getCampaignToken(campaignId: number): Promise<string> {
     if (!result) return "";
     return Address.fromScVal(result).toString();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2195,7 +2234,7 @@ export async function estimateContributeNetworkFee(
     nativeToScVal(amount, { type: "i128" }),
   );
   const transaction = new TransactionBuilder(source, {
-    fee: BASE_FEE,
+    fee: (await getSorobanInclusionFeeBid()).toString(),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(op)
@@ -2207,9 +2246,7 @@ export async function estimateContributeNetworkFee(
     throw normalizeContractError(simulation, "Unable to estimate transaction fee.");
   }
 
-  const prepared = rpc
-    .assembleTransaction(transaction, simulation)
-    .build();
+  const prepared = rpc.assembleTransaction(transaction, simulation).build();
   return BigInt(prepared.fee);
 }
 
@@ -2261,7 +2298,7 @@ export async function contribute(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2298,7 +2335,7 @@ export async function withdrawFunds(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2310,7 +2347,18 @@ export async function cancelCampaign(
   campaignId: number,
   options?: TransactionLifecycleOptions,
 ): Promise<string> {
-  if (USE_MOCKS) return emitMockLifecycle("mock_tx_cancel_campaign", options);
+  if (USE_MOCKS) {
+    const txHash = emitMockLifecycle("mock_tx_cancel_campaign", options);
+    const campaign = MOCK_CAMPAIGNS.find((entry) => entry.id === campaignId);
+    if (campaign) {
+      campaign.is_active = false;
+      campaign.is_cancelled = true;
+      campaign.status = "cancelled";
+    }
+    const walletAddress = await getSignerAddress();
+    appendWalletTransaction({ walletAddress, campaignId, action: "cancel_campaign", txHash });
+    return txHash;
+  }
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
   const op = contract.call("cancel_campaign", nativeToScVal(campaignId, { type: "u32" }));
@@ -2335,7 +2383,7 @@ export async function cancelCampaign(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2379,7 +2427,7 @@ export async function claimRefund(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2410,15 +2458,7 @@ export async function depositRevenue(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "deposit_revenue",
-      campaignId,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2448,15 +2488,7 @@ export async function claimRevenue(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "claim_revenue",
-      campaignId,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2488,15 +2520,7 @@ export async function claimCreatorRevenue(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "claim_creator_revenue",
-      campaignId,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2535,15 +2559,7 @@ async function submitBookmarkTx(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      method,
-      0,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2553,7 +2569,7 @@ export async function getSavedCampaigns(user: string): Promise<number[]> {
   try {
     return await generated.getSavedCampaigns(user);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2562,7 +2578,7 @@ export async function getSavedCampaignsCount(user: string): Promise<number> {
   try {
     return await generated.getSavedCampaignsCount(user);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2575,13 +2591,11 @@ export function saveCampaign(
   if (USE_MOCKS) {
     const saved = mockBookmarks.get(user) ?? [];
     if (saved.includes(campaignId))
-      throw new Error(
-        parseContractError(new ContractErrorException(ContractError.CampaignAlreadyBookmarked)),
+      throw toContractCallError(
+        new ContractErrorException(ContractError.CampaignAlreadyBookmarked),
       );
     if (saved.length >= MAX_BOOKMARKS_PER_WALLET)
-      throw new Error(
-        parseContractError(new ContractErrorException(ContractError.BookmarkLimitReached)),
-      );
+      throw toContractCallError(new ContractErrorException(ContractError.BookmarkLimitReached));
     mockBookmarks.set(user, [...saved, campaignId]);
     return emitMockLifecycle("mock_tx_save_campaign", options);
   }
@@ -2605,13 +2619,11 @@ export function batchSaveCampaigns(
     const merged = [...saved];
     for (const id of campaignIds) {
       if (merged.includes(id))
-        throw new Error(
-          parseContractError(new ContractErrorException(ContractError.CampaignAlreadyBookmarked)),
+        throw toContractCallError(
+          new ContractErrorException(ContractError.CampaignAlreadyBookmarked),
         );
       if (merged.length >= MAX_BOOKMARKS_PER_WALLET)
-        throw new Error(
-          parseContractError(new ContractErrorException(ContractError.BookmarkLimitReached)),
-        );
+        throw toContractCallError(new ContractErrorException(ContractError.BookmarkLimitReached));
       merged.push(id);
     }
     mockBookmarks.set(user, merged);
@@ -2682,15 +2694,7 @@ export async function verifyCampaign(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "verify_campaign",
-      campaignId,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2720,15 +2724,7 @@ export async function updatePlatformFee(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "update_platform_fee",
-      0,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2753,15 +2749,7 @@ export async function updateAdmin(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "update_admin",
-      0,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2784,7 +2772,7 @@ export async function initiateAdminTransfer(
     clearContractCacheByMethod("get_pending_admin");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2804,7 +2792,7 @@ export async function acceptAdminTransfer(
     clearContractCacheByMethod("get_pending_admin");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2820,7 +2808,7 @@ export async function cancelAdminTransfer(options?: TransactionLifecycleOptions)
     clearContractCacheByMethod("get_pending_admin");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2833,7 +2821,7 @@ export async function getApproveVotes(campaignId: number): Promise<number> {
   try {
     return await generated.getApproveVotes(campaignId);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2842,7 +2830,7 @@ export async function getRejectVotes(campaignId: number): Promise<number> {
   try {
     return await generated.getRejectVotes(campaignId);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2851,7 +2839,7 @@ export async function hasVoted(campaignId: number, voter: string): Promise<boole
   try {
     return await generated.hasVoted(campaignId, voter);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2862,7 +2850,7 @@ export async function getDelegate(delegator: string): Promise<string | null> {
     const result = await invokeViewMethod("get_delegate", [new Address(delegator).toScVal()]);
     return result && !isScValVoid(result) ? Address.fromScVal(result).toString() : null;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2887,7 +2875,7 @@ export async function delegateVotes(
     clearContractCacheByMethod("get_delegate");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2909,7 +2897,7 @@ export async function undelegateVotes(
     clearContractCacheByMethod("get_delegate");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2937,7 +2925,7 @@ export async function castDelegatedVote(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2946,7 +2934,7 @@ export async function getMinVotesQuorum(): Promise<number> {
   try {
     return await generated.getMinVotesQuorum();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2955,7 +2943,7 @@ export async function getApprovalThresholdBps(): Promise<number> {
   try {
     return await generated.getApprovalThresholdBps();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -2971,7 +2959,7 @@ export async function isCommentCensured(campaignId: number, commentHash: string)
   try {
     return await generated.isCommentCensured(campaignId, commentHash);
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3021,7 +3009,7 @@ export async function setPersonalCap(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3035,9 +3023,7 @@ export async function removePersonalCap(
   if (USE_MOCKS) {
     const key = contributionKey(campaignId, contributor);
     if (!mockPersonalCaps.has(key)) {
-      throw new Error(
-        parseContractError(new ContractErrorException(ContractError.PersonalCapNotFound)),
-      );
+      throw toContractCallError(new ContractErrorException(ContractError.PersonalCapNotFound));
     }
     mockPersonalCaps.delete(key);
     return emitMockLifecycle("mock_tx_remove_personal_cap", options);
@@ -3071,7 +3057,7 @@ export async function removePersonalCap(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3120,7 +3106,7 @@ export async function voteOnCampaign(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3146,15 +3132,7 @@ export async function verifyCampaignWithVotes(
     });
     return txResult.txHash;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    const errorCode = getContractErrorCode(err);
-    captureTransactionError(
-      "verify_campaign_with_votes",
-      campaignId,
-      error,
-      errorCode ? String(errorCode) : undefined,
-    );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3226,7 +3204,7 @@ export async function claimReserve(
       error,
       errorCode ? String(errorCode) : undefined,
     );
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3276,7 +3254,7 @@ export async function addCampaignTag(
     clearContractCacheByMethod("get_campaigns_by_tag");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3299,7 +3277,7 @@ export async function getCampaignTags(campaignId: number): Promise<string[]> {
     ]);
     return (result?.vec() ?? []).map((v) => v.str().toString());
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3337,7 +3315,7 @@ export async function getCampaignsByTag(
     const next = nextVal ? nextVal.u32() : 0;
     return { campaignIds, nextOffset: next > 0 ? next : null };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3407,7 +3385,7 @@ export async function setMilestones(
     clearContractCacheByMethod("get_milestones");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3512,7 +3490,7 @@ export async function checkSettlementStatus(campaignId: number): Promise<Settlem
     }
     return { deadline_passed: false, goal_met: false, ready_for_withdrawal: false };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3586,7 +3564,7 @@ export async function verifyCampaigns(
 
     return { txHash: txResult.txHash, verified, failed };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3616,7 +3594,7 @@ export async function batchVerifyMilestones(
     const verifiedIds = parseIdVector(txResult.returnValue);
     return { txHash: txResult.txHash, verifiedIds };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3651,7 +3629,7 @@ export async function adminCancelCampaign(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3683,7 +3661,7 @@ export async function censureComment(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3715,7 +3693,7 @@ export async function uncensureComment(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3729,7 +3707,7 @@ export async function getCensuredCommentCount(): Promise<number> {
     const result = await invokeViewMethod("get_censured_comment_count", []);
     return result ? result.u32() : 0;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3803,7 +3781,7 @@ export async function recordProofOfImpact(
     clearContractCacheByMethod("get_proof_of_impact");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3829,7 +3807,7 @@ export async function getProofOfImpact(
       timestamp: Number(scValToBigInt(field("timestamp"))),
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3877,7 +3855,7 @@ export async function getCampaignStats(
       lastContributionTime: Number(scValToBigInt(field("last_contribution_time"))),
     };
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3897,7 +3875,7 @@ export async function getTotalContributorsCount(
     if (!result) throw new Error("Unable to read contributor count.");
     return result.u32();
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -3925,7 +3903,7 @@ async function submitIncidentOperation(
     clearContractCacheByMethod("is_paused");
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -4001,7 +3979,7 @@ export async function getEmergencyPauseSigners(fresh = false): Promise<string[]>
     if (!items) return [];
     return items.map((item) => Address.fromScVal(item).toString());
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 

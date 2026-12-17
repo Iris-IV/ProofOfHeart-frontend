@@ -48,14 +48,10 @@ const LIMIT_REACHED_MESSAGE = `Your saved list is full (${MAX_BOOKMARKS_PER_WALL
  */
 function describeBookmarkError(err: unknown): string {
   const code = getContractErrorCode(err);
-  const text = err instanceof Error ? err.message : String(err);
-  if (
-    code === ContractError.CampaignAlreadyBookmarked ||
-    text.includes("CampaignAlreadyBookmarked")
-  ) {
+  if (code === ContractError.CampaignAlreadyBookmarked) {
     return ALREADY_BOOKMARKED_MESSAGE;
   }
-  if (code === ContractError.BookmarkLimitReached || text.includes("BookmarkLimitReached")) {
+  if (code === ContractError.BookmarkLimitReached) {
     return LIMIT_REACHED_MESSAGE;
   }
   return parseContractError(err);
@@ -87,7 +83,12 @@ export function useSavedCampaigns() {
     setLegacyIds(publicKey ? readLocalIds(`${WALLET_KEY_PREFIX}${publicKey}`) : []);
   }, [publicKey]);
 
-  const { data: chainIds, isPending, error, refetch } = useQuery({
+  const {
+    data: chainIds,
+    isPending,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: savedKey(publicKey),
     queryFn: () => getSavedCampaigns(publicKey as string),
     enabled: !!publicKey,

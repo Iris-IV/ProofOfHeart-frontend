@@ -17,6 +17,8 @@ function getActionLabel(action: WalletTransactionLogEntry["action"]): string {
   switch (action) {
     case "contribute":
       return "Contribute";
+    case "cancel_campaign":
+      return "Cancel Campaign";
     case "claim_refund":
       return "Claim Refund";
     case "claim_revenue":
@@ -38,6 +40,8 @@ function getActionColor(action: WalletTransactionLogEntry["action"]): string {
   switch (action) {
     case "contribute":
       return "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300";
+    case "cancel_campaign":
+      return "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300";
     case "claim_refund":
       return "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300";
     case "claim_revenue":
@@ -106,6 +110,7 @@ export default function TransactionHistorySection({
   const actionOptions: Array<WalletTransactionLogEntry["action"] | "all"> = [
     "all",
     "contribute",
+    "cancel_campaign",
     "withdraw",
     "claim_refund",
     "claim_revenue",
@@ -116,7 +121,9 @@ export default function TransactionHistorySection({
 
   return (
     <section className="mb-8" aria-labelledby="tx-history-heading">
-      <h2 id="tx-history-heading" className="text-xl font-semibold mb-4">{t("transactionHistoryTitle")}</h2>
+      <h2 id="tx-history-heading" className="text-xl font-semibold mb-4">
+        {t("transactionHistoryTitle")}
+      </h2>
 
       {entries.length === 0 ? (
         <p className="text-zinc-500 dark:text-zinc-400">
@@ -125,7 +132,11 @@ export default function TransactionHistorySection({
       ) : (
         <>
           {/* Filter bar */}
-          <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label={t("filterTransactions")}>
+          <div
+            className="flex flex-wrap gap-2 mb-4"
+            role="group"
+            aria-label={t("filterTransactions")}
+          >
             {actionOptions.map((opt) => (
               <button
                 key={opt}
@@ -164,7 +175,9 @@ export default function TransactionHistorySection({
                           >
                             {getActionLabel(entry.action)}
                           </span>
-                          <span className="text-xs text-zinc-500 dark:text-zinc-400">{t("causeLabel")}</span>
+                          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                            {t("causeLabel")}
+                          </span>
                           <Link
                             href={`/causes/${entry.campaignId}`}
                             className="text-sm font-medium text-zinc-900 dark:text-zinc-50 hover:text-blue-600 dark:hover:text-blue-400 transition-colors truncate max-w-[200px] sm:max-w-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-800 rounded"
@@ -182,11 +195,18 @@ export default function TransactionHistorySection({
                       </div>
 
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="text-zinc-500 dark:text-zinc-400">Date: {formatTimestamp(entry.timestamp)}</span>
+                        <span className="text-zinc-500 dark:text-zinc-400">
+                          Date: {formatTimestamp(entry.timestamp)}
+                        </span>
                         <span className="text-zinc-400">·</span>
-                        <span className="text-zinc-500 dark:text-zinc-400">Type: {getActionLabel(entry.action)}</span>
+                        <span className="text-zinc-500 dark:text-zinc-400">
+                          Type: {getActionLabel(entry.action)}
+                        </span>
                         <span className="text-zinc-400">·</span>
-                        <span className="font-mono text-zinc-500 dark:text-zinc-400 truncate max-w-[140px] sm:max-w-[200px]" title={entry.txHash}>
+                        <span
+                          className="font-mono text-zinc-500 dark:text-zinc-400 truncate max-w-[140px] sm:max-w-[200px]"
+                          title={entry.txHash}
+                        >
                           {entry.txHash.slice(0, 8)}…{entry.txHash.slice(-6)}
                         </span>
                         <a

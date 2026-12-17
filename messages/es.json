@@ -97,6 +97,7 @@
     "refundSuccess": "Reembolso reclamado correctamente.",
     "revenueSuccess": "Ingresos reclamados correctamente.",
     "actionContribute": "Contribución",
+    "actionCancelCampaign": "Campaña cancelada",
     "actionClaimRefund": "Reembolso",
     "actionClaimRevenue": "Reclamo de ingresos",
     "actionDepositRevenue": "Depósito de ingresos",

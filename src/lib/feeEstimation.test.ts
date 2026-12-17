@@ -5,6 +5,9 @@ import {
   effectiveFeeBufferBps,
   DEFAULT_FEE_BUFFER_BPS,
   DEFAULT_CONGESTION_FEE_BUFFER_BPS,
+  MAX_INCLUSION_FEE_STROOPS,
+  MIN_INCLUSION_FEE_STROOPS,
+  recommendedInclusionFeeStroops,
   type FeeEstimateRange,
 } from "./feeEstimation";
 
@@ -91,5 +94,33 @@ describe("inclusion fee buffers (#1501)", () => {
     const range = estimateFeeRange(100n, 1_000n);
     expect(range.worstCaseStroops).toBe(1_000n);
     expect(recommendedFeeCapStroops(range)).toBe(1_500n);
+  });
+});
+
+describe("recommended Soroban inclusion fee", () => {
+  it("uses the p90 fee and enforces the protocol floor", () => {
+    expect(
+      recommendedInclusionFeeStroops({
+        sorobanInclusionFee: { p90: "750", p95: "900" },
+      }),
+    ).toBe(750n);
+    expect(recommendedInclusionFeeStroops({ sorobanInclusionFee: { p90: "1" } })).toBe(
+      MIN_INCLUSION_FEE_STROOPS,
+    );
+  });
+
+  it("caps a fee surge before it reaches the wallet prompt", () => {
+    expect(
+      recommendedInclusionFeeStroops({
+        sorobanInclusionFee: { p90: (MAX_INCLUSION_FEE_STROOPS * 2n).toString() },
+      }),
+    ).toBe(MAX_INCLUSION_FEE_STROOPS);
+  });
+
+  it("falls back to the protocol floor for missing or malformed stats", () => {
+    expect(recommendedInclusionFeeStroops({})).toBe(MIN_INCLUSION_FEE_STROOPS);
+    expect(recommendedInclusionFeeStroops({ sorobanInclusionFee: { p90: "not-a-number" } })).toBe(
+      MIN_INCLUSION_FEE_STROOPS,
+    );
   });
 });
