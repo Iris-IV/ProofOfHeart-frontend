@@ -241,13 +241,8 @@ export function clearContractCallCache(): void {
   contractCallCache.clear();
 }
 
-const CONNECTION_ERROR_PATTERNS = [
-  "fetch failed",
-  "failed to fetch",
-  "network error",
-  "networkerror",
-  "load failed",
-  "socket hang up",
+/** Node and undici error codes that mean the transport failed rather than the node answering. */
+const CONNECTION_ERROR_CODES = new Set([
   "econnrefused",
   "econnreset",
   "econnaborted",
@@ -255,30 +250,34 @@ const CONNECTION_ERROR_PATTERNS = [
   "etimedout",
   "enotfound",
   "eai_again",
-  // These three are deliberately broad. They also match a user-cancelled abort
-  // and our own poll timeout, neither of which is a transport failure. The only
-  // consequence is an unnecessary reconnect on the next call, which is cheaper
-  // than holding on to a client that a real timeout has left unusable.
-  "timeout",
-  "timed out",
-  "aborted",
-];
+  "und_err_socket",
+  "und_err_connect_timeout",
+  "und_err_headers_timeout",
+  "und_err_body_timeout",
+]);
+
+/** Messages fetch uses for network failures. They only count on a TypeError, never on contract text. */
+const FETCH_TYPE_ERROR_MESSAGES = ["fetch failed", "failed to fetch", "networkerror", "load failed"];
 
 /**
- * True when the failure looks like a transport problem (DNS, refused/reset
- * connection, timeout) rather than a response the RPC node actually produced.
- * Walks the `cause` chain because undici reports `TypeError: fetch failed`
- * with the real syscall error nested underneath.
+ * True when the failure is a transport problem: a socket error code, a fetch TypeError, or an
+ * AbortError/TimeoutError. Matching is by code and type, never by message text, so a contract error
+ * that happens to contain "timeout" is not retried as a connection error. Walks the `cause` chain
+ * because undici reports `TypeError: fetch failed` with the real syscall error nested underneath.
  */
-function isConnectionError(error: unknown): boolean {
+export function isConnectionError(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; current && depth < 5; depth += 1) {
-    if (typeof current === "object" && "code" in current) {
+    if (typeof current === "object") {
       const code = String((current as { code?: unknown }).code ?? "").toLowerCase();
-      if (code && CONNECTION_ERROR_PATTERNS.includes(code)) return true;
+      if (code && CONNECTION_ERROR_CODES.has(code)) return true;
+      const name = (current as { name?: unknown }).name;
+      if (name === "AbortError" || name === "TimeoutError") return true;
+      if (current instanceof TypeError) {
+        const message = current.message.toLowerCase();
+        if (FETCH_TYPE_ERROR_MESSAGES.some((pattern) => message.includes(pattern))) return true;
+      }
     }
-    const message = (current instanceof Error ? current.message : String(current)).toLowerCase();
-    if (CONNECTION_ERROR_PATTERNS.some((pattern) => message.includes(pattern))) return true;
     current = current instanceof Error ? current.cause : null;
   }
   return false;
