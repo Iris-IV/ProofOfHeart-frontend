@@ -135,6 +135,19 @@ const stableStartGracePeriod = useCallback(
 | `poh_recurring_donations`                                          | `localStorage`   | `src/lib/recurringDonations.ts`   | See [RECURRING_DONATIONS.md](RECURRING_DONATIONS.md).                           |
 | `poh_contract_wasm_hash`                                           | `localStorage`   | `src/lib/contractVersionGuard.ts` | Cached contract WASM hash.                                                      |
 | `poh_creator_revenue_claimed_<...>`                                | `localStorage`   | `src/lib/revenueShare.ts`         | Local record of claimed creator revenue.                                        |
+| `poh:creator-profile:v1:<wallet>`                                  | `localStorage`   | `src/lib/creatorProfile.ts`       | Creator bio, links and display name (metadata edits).                           |
+| `proof_of_heart_wallet_tx_log_v1`                                  | `localStorage`   | `src/lib/transactionLog.ts`       | Per-wallet transaction history.                                                 |
+| `proof_of_heart_admin_audit_log_v1`                                | `localStorage`   | `src/lib/adminLog.ts`             | Admin action audit log.                                                         |
+| `onboarding_tour_dismissed`                                        | `localStorage`   | `src/hooks/useOnboardingTour.ts`  | Tracks whether the onboarding tour has been dismissed.                          |
+| `notif_prefs_<wallet>`                                             | `localStorage`   | `src/lib/preferences.ts`         | Per-wallet notification preferences.                                            |
+| `proof-of-heart.pending-token-update`                              | `localStorage`   | `src/components/admin/ContractOperationsSection.tsx` | Pending admin token-update proposal.          |
+| `stellar_wallet_preference`                                        | `localStorage`   | `src/lib/stellar.ts`              | Last-used wallet connection type.                                               |
+| `theme`, `highContrast`                                            | `localStorage`   | `src/lib/preferences.ts`         | UI theme and high-contrast mode.                                                |
+| `explore-density`                                                  | `localStorage`   | `src/lib/explorePreferences.ts`   | Explore page layout density preference.                                         |
+| `soroban_cursor_<contractAddress>`                                 | `localStorage`   | `src/lib/eventSubscriber.ts`      | Soroban event subscription cursor.                                              |
+
+> For a user-facing overview of local-only data, see the
+> ["Local-only data" section in the README](../README.md#local-only-data).
 
 Rules for browser storage:
 
