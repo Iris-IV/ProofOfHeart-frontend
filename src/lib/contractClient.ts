@@ -2997,6 +2997,7 @@ export async function voteOnCampaign(
   approve: boolean,
   options?: TransactionLifecycleOptions,
 ): Promise<string> {
+  validateStellarAddress(voter);
   if (USE_MOCKS) {
     return emitMockLifecycle(
       `mock_tx_vote_${campaignId}_${approve ? "approve" : "reject"}`,
