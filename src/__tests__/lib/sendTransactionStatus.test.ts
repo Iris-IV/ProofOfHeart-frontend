@@ -26,23 +26,25 @@ async function loadClient(responses: SendResponse[]) {
 
   let cursor = 0;
   const mockServer = {
-    getAccount: jest.fn(async (publicKey: string) => ({
-      accountId: () => publicKey,
-      sequenceNumber: () => "1",
-    })),
-    getFeeStats: jest.fn(async () => {
-      throw new Error("fee stats unavailable");
-    }),
-    simulateTransaction: jest.fn(async () => ({ result: { retval: null } })),
-    sendTransaction: jest.fn(async () => {
+    getAccount: jest.fn((publicKey: string) =>
+      Promise.resolve({
+        accountId: () => publicKey,
+        sequenceNumber: () => "1",
+      }),
+    ),
+    getFeeStats: jest.fn(() => Promise.reject(new Error("fee stats unavailable"))),
+    simulateTransaction: jest.fn(() => Promise.resolve({ result: { retval: null } })),
+    sendTransaction: jest.fn(() => {
       const next = responses[Math.min(cursor, responses.length - 1)];
       cursor += 1;
-      return next;
+      return Promise.resolve(next);
     }),
-    getTransaction: jest.fn(async (hash: string) => ({
-      status: "SUCCESS",
-      txHash: hash,
-    })),
+    getTransaction: jest.fn((hash: string) =>
+      Promise.resolve({
+        status: "SUCCESS",
+        txHash: hash,
+      }),
+    ),
   };
 
   class MockServer {
@@ -111,8 +113,8 @@ async function loadClient(responses: SendResponse[]) {
   }));
 
   jest.doMock("@stellar/freighter-api", () => ({
-    getAddress: jest.fn(async () => ({ address: SOURCE })),
-    signTransaction: jest.fn(async () => ({ signedTxXdr: "signed-xdr" })),
+    getAddress: jest.fn(() => Promise.resolve({ address: SOURCE })),
+    signTransaction: jest.fn(() => Promise.resolve({ signedTxXdr: "signed-xdr" })),
   }));
 
   const module = await import("@/lib/contractClient");
