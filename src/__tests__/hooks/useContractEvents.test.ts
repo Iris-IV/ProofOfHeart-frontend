@@ -1,6 +1,12 @@
 import { renderHook } from "@testing-library/react";
 import { useContractEvents } from "../../hooks/useContractEvents";
-import { eventSubscriber } from "../../lib/eventSubscriber";
+import { eventSubscriber as subscriber } from "../../lib/eventSubscriber";
+
+const eventSubscriber = {
+  start: jest.mocked(subscriber.start),
+  on: jest.mocked(subscriber.on),
+  off: jest.mocked(subscriber.off),
+};
 
 // Mock the eventSubscriber
 jest.mock("../../lib/eventSubscriber", () => ({

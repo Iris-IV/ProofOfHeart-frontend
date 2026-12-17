@@ -5,17 +5,9 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import * as StellarSdk from "@stellar/stellar-sdk";
+import { CONTRACT_EVENTS } from "./contractEvents";
 
 type Api = StellarSdk.rpc.Api.EventResponse;
-
-// Event topic names from the contract
-const CONTRIBUTION_MADE_TOPIC = "contribution_made";
-const WITHDRAW_FUNDS_TOPIC = "withdraw_funds";
-const CANCEL_CAMPAIGN_TOPIC = "cancel_campaign";
-const CLAIM_REFUND_TOPIC = "claim_refund";
-const VOTE_ON_CAMPAIGN_TOPIC = "vote_on_campaign";
-const DEPOSIT_REVENUE_TOPIC = "deposit_revenue";
-const VERIFY_CAMPAIGN_TOPIC = "verify_campaign";
 
 /**
  * Extracts the campaign id from a Soroban event.
@@ -112,7 +104,7 @@ export function invalidateQueriesForEvent(
   const topicName = StellarSdk.scValToNative(event.topic[0]) as string;
 
   switch (topicName) {
-    case CONTRIBUTION_MADE_TOPIC: {
+    case CONTRACT_EVENTS.CONTRIBUTION_MADE: {
       // Invalidate campaign (amount_raised changes)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -129,7 +121,8 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case WITHDRAW_FUNDS_TOPIC: {
+    case CONTRACT_EVENTS.WITHDRAWAL:
+    case CONTRACT_EVENTS.WITHDRAWAL_FEE_PAID: {
       // Invalidate campaign (status may change, funds withdrawn)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -141,7 +134,7 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case CANCEL_CAMPAIGN_TOPIC: {
+    case CONTRACT_EVENTS.CAMPAIGN_CANCELLED: {
       // Invalidate campaign (status changes to cancelled)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -154,7 +147,7 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case CLAIM_REFUND_TOPIC: {
+    case CONTRACT_EVENTS.REFUND_CLAIMED: {
       // Invalidate campaign (amount_raised may decrease)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -166,7 +159,7 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case VOTE_ON_CAMPAIGN_TOPIC: {
+    case CONTRACT_EVENTS.CAMPAIGN_VOTE_CAST: {
       // Invalidate campaign (vote counts change, verification status may change)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -175,7 +168,7 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case DEPOSIT_REVENUE_TOPIC: {
+    case CONTRACT_EVENTS.REVENUE_DEPOSITED: {
       // Invalidate campaign (revenue pool changes)
       invalidateCampaignQueries(queryClient, campaignId);
 
@@ -188,7 +181,7 @@ export function invalidateQueriesForEvent(
       break;
     }
 
-    case VERIFY_CAMPAIGN_TOPIC: {
+    case CONTRACT_EVENTS.CAMPAIGN_VERIFIED: {
       // Invalidate campaign (verification status changes)
       invalidateCampaignQueries(queryClient, campaignId);
 

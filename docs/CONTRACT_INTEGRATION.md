@@ -430,6 +430,7 @@ RPC event streaming API when building real-time update features.
 | `("campaign_created", count, creator)`            | `title: String`                  | `create_campaign`                                |
 | `("contribution_made", campaign_id, contributor)` | `amount: i128`                   | `contribute`                                     |
 | `("withdrawal", campaign_id, creator)`            | `amount: i128`                   | `withdraw_funds`                                 |
+| `withdrawal_fee_paid`                             | Withdrawal fee payload           | `withdraw_funds`                                 |
 | `("campaign_cancelled", campaign_id)`             | `()`                             | `cancel_campaign`                                |
 | `("refund_claimed", campaign_id, contributor)`    | `amount: i128`                   | `claim_refund`                                   |
 | `("revenue_deposited", campaign_id)`              | `amount: i128`                   | `deposit_revenue`                                |

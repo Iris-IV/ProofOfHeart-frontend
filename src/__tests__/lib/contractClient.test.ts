@@ -288,7 +288,7 @@ async function loadClient(options: LoadClientOptions) {
     Address: MockAddress,
     Contract: MockContract,
     Keypair: {
-      random: () => ({ publicKey: () => "GRANDOM" }),
+      random: jest.fn(() => ({ publicKey: () => "GRANDOM" })),
     },
     TransactionBuilder: MockTransactionBuilder,
     nativeToScVal: (value: unknown, options?: { type?: string }) => {
@@ -498,6 +498,32 @@ describe("contractClient", () => {
         c[0]?.ops?.[0]?.method === "get_emergency_withdrawal",
     );
     expect(calls).toHaveLength(1);
+  });
+
+  it("reuses a module-level source account for uncached view calls", async () => {
+    const { module, stellarSdkMock } = await loadClient({ useMocks: false });
+
+    await module.getPlatformFee();
+    await module.getPlatformFee();
+
+    expect(stellarSdkMock.Keypair.random).not.toHaveBeenCalled();
+  });
+
+  it("invalidates the platform fee view cache after a confirmed fee update", async () => {
+    const { module, mockServer } = await loadClient({ useMocks: false });
+    const countPlatformFeeViews = () =>
+      mockServer.simulateTransaction.mock.calls.filter(
+        ([transaction]: [{ ops?: Array<{ method?: string }> }]) =>
+          transaction.ops?.[0]?.method === "get_platform_fee",
+      ).length;
+
+    await module.getPlatformFee();
+    expect(countPlatformFeeViews()).toBe(1);
+
+    await module.updatePlatformFee(300);
+    await module.getPlatformFee();
+
+    expect(countPlatformFeeViews()).toBe(2);
   });
 
   it("decodeCampaign round-trips a fixture map", async () => {
