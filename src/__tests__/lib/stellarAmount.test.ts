@@ -44,6 +44,13 @@ describe("xlmToStroops", () => {
     expect(xlmToStroops("0.0000001")).toBe(1n);
   });
 
+  it("does not throw for very small amounts that parseFloat renders in scientific notation", () => {
+    // parseFloat("0.0000001").toString() === "1e-7" in JS;
+    // xlmToStroops must still work when given the raw decimal string.
+    expect(xlmToStroops("0.0000001")).toBe(1n);
+    expect(xlmToStroops("0.00000010")).toBe(1n);
+  });
+
   it("pads fractional digits to 7 stroop decimals", () => {
     expect(xlmToStroops("1.2")).toBe(12_000_000n);
   });
