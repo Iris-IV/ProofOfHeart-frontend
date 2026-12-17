@@ -13,6 +13,7 @@ jest.mock("@stellar/stellar-sdk", () => {
 
 import type { QueryClient } from "@tanstack/react-query";
 import { invalidateQueriesForEvent, invalidateQueriesForEvents } from "@/lib/cacheInvalidation";
+import { CONTRACT_EVENTS } from "@/lib/contractEvents";
 
 function makeEvent(topicName: string, campaignId: number, contributor?: string) {
   const topic: unknown[] = [{ __native: topicName }, { __native: campaignId }];
@@ -23,12 +24,14 @@ function makeEvent(topicName: string, campaignId: number, contributor?: string) 
 }
 
 describe("cacheInvalidation", () => {
-  let queryClient: jest.Mocked<QueryClient>;
+  let queryClient: {
+    invalidateQueries: jest.MockedFunction<QueryClient["invalidateQueries"]>;
+  };
 
   beforeEach(() => {
     queryClient = {
-      invalidateQueries: jest.fn(),
-    } as unknown as jest.Mocked<QueryClient>;
+      invalidateQueries: jest.mocked(jest.fn<QueryClient["invalidateQueries"]>()),
+    };
   });
 
   afterEach(() => {
@@ -37,7 +40,7 @@ describe("cacheInvalidation", () => {
 
   describe("invalidateQueriesForEvent", () => {
     it("invalidates campaign + contribution + revenue keys on contribution_made when wallet matches", () => {
-      const event = makeEvent("contribution_made", 5, "GABCD");
+      const event = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 5, "GABCD");
       invalidateQueriesForEvent(queryClient, event, "GABCD");
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -58,7 +61,7 @@ describe("cacheInvalidation", () => {
     });
 
     it("skips contribution invalidation on contribution_made when wallet does not match", () => {
-      const event = makeEvent("contribution_made", 5, "GOTHER");
+      const event = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 5, "GOTHER");
       invalidateQueriesForEvent(queryClient, event, "GABCD");
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -73,7 +76,7 @@ describe("cacheInvalidation", () => {
     });
 
     it("skips user-scoped invalidation on contribution_made when currentWalletAddress is null", () => {
-      const event = makeEvent("contribution_made", 5, "GOTHER");
+      const event = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 5, "GOTHER");
       invalidateQueriesForEvent(queryClient, event, null);
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -91,8 +94,8 @@ describe("cacheInvalidation", () => {
       );
     });
 
-    it("invalidates campaign + contributions + revenue on withdraw_funds", () => {
-      const event = makeEvent("withdraw_funds", 10);
+    it("invalidates campaign + contributions + revenue on withdrawal", () => {
+      const event = makeEvent(CONTRACT_EVENTS.WITHDRAWAL, 10);
       invalidateQueriesForEvent(queryClient, event, "GABCD");
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -106,8 +109,23 @@ describe("cacheInvalidation", () => {
       });
     });
 
-    it("invalidates campaign + campaigns list on cancel_campaign", () => {
-      const event = makeEvent("cancel_campaign", 3);
+    it("invalidates campaign + contributions + revenue on withdrawal_fee_paid", () => {
+      const event = makeEvent(CONTRACT_EVENTS.WITHDRAWAL_FEE_PAID, 10);
+      invalidateQueriesForEvent(queryClient, event, "GABCD");
+
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["campaign", 10],
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["contributions", "GABCD"],
+      });
+      expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["revenueSharing", 10, "GABCD"],
+      });
+    });
+
+    it("invalidates campaign + campaigns list on campaign_cancelled", () => {
+      const event = makeEvent(CONTRACT_EVENTS.CAMPAIGN_CANCELLED, 3);
       invalidateQueriesForEvent(queryClient, event, null);
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -118,8 +136,8 @@ describe("cacheInvalidation", () => {
       });
     });
 
-    it("invalidates campaign only on claim_refund when contributor does not match", () => {
-      const event = makeEvent("claim_refund", 5, "GOTHER");
+    it("invalidates campaign only on refund_claimed when contributor does not match", () => {
+      const event = makeEvent(CONTRACT_EVENTS.REFUND_CLAIMED, 5, "GOTHER");
       invalidateQueriesForEvent(queryClient, event, "GABCD");
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -133,8 +151,8 @@ describe("cacheInvalidation", () => {
       });
     });
 
-    it("invalidates campaign + contributions on claim_refund when contributor matches", () => {
-      const event = makeEvent("claim_refund", 5, "GABCD");
+    it("invalidates campaign + contributions on refund_claimed when contributor matches", () => {
+      const event = makeEvent(CONTRACT_EVENTS.REFUND_CLAIMED, 5, "GABCD");
       invalidateQueriesForEvent(queryClient, event, "GABCD");
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -145,8 +163,8 @@ describe("cacheInvalidation", () => {
       });
     });
 
-    it("invalidates campaign + campaigns list on vote_on_campaign", () => {
-      const event = makeEvent("vote_on_campaign", 7);
+    it("invalidates campaign + campaigns list on campaign_vote_cast", () => {
+      const event = makeEvent(CONTRACT_EVENTS.CAMPAIGN_VOTE_CAST, 7);
       invalidateQueriesForEvent(queryClient, event, null);
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -157,8 +175,8 @@ describe("cacheInvalidation", () => {
       });
     });
 
-    it("invalidates campaign + active revenueSharing on deposit_revenue", () => {
-      const event = makeEvent("deposit_revenue", 12);
+    it("invalidates campaign + active revenueSharing on revenue_deposited", () => {
+      const event = makeEvent(CONTRACT_EVENTS.REVENUE_DEPOSITED, 12);
       invalidateQueriesForEvent(queryClient, event, null);
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -172,8 +190,8 @@ describe("cacheInvalidation", () => {
       );
     });
 
-    it("invalidates campaign + campaigns list + admin on verify_campaign", () => {
-      const event = makeEvent("verify_campaign", 7);
+    it("invalidates campaign + campaigns list + admin on campaign_verified", () => {
+      const event = makeEvent(CONTRACT_EVENTS.CAMPAIGN_VERIFIED, 7);
       invalidateQueriesForEvent(queryClient, event, null);
 
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
@@ -222,9 +240,9 @@ describe("cacheInvalidation", () => {
 
   describe("invalidateQueriesForEvents", () => {
     it("processes each event and deduplicates by campaign id", () => {
-      const e1 = makeEvent("contribution_made", 7, "GABCD");
-      const e2 = makeEvent("contribution_made", 7, "GOTHER");
-      const e3 = makeEvent("withdraw_funds", 8);
+      const e1 = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 7, "GABCD");
+      const e2 = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 7, "GOTHER");
+      const e3 = makeEvent(CONTRACT_EVENTS.WITHDRAWAL, 8);
 
       invalidateQueriesForEvents(queryClient, [e1, e2, e3], "GABCD");
 
@@ -241,7 +259,7 @@ describe("cacheInvalidation", () => {
     });
 
     it("silently skips events that have no campaign id", () => {
-      const valid = makeEvent("contribution_made", 7, "GABCD");
+      const valid = makeEvent(CONTRACT_EVENTS.CONTRIBUTION_MADE, 7, "GABCD");
       const invalid = { topic: [] } as unknown as Parameters<typeof invalidateQueriesForEvent>[1];
 
       invalidateQueriesForEvents(queryClient, [valid, invalid], "GABCD");

@@ -3,7 +3,6 @@ import {
   Address,
   BASE_FEE,
   Contract,
-  Keypair,
   Memo,
   Transaction,
   TransactionBuilder,
@@ -165,6 +164,10 @@ interface CacheEntry<T> {
 
 // Cache storage: method_args -> { value, timestamp }
 const contractCallCache = new Map<string, CacheEntry<unknown>>();
+const VIEW_SOURCE_ACCOUNT = new Account(
+  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "0",
+);
 
 // Default TTL: 30 seconds for view methods
 const DEFAULT_CACHE_TTL_MS = 30_000;
@@ -221,6 +224,22 @@ export function clearContractCacheByMethod(method: string): void {
     }
   }
   keysToDelete.forEach((key) => contractCallCache.delete(key));
+}
+
+const WRITE_INVALIDATED_VIEWS: Record<string, readonly string[]> = {
+  vote_on_campaign: ["has_voted", "get_approve_votes", "get_reject_votes", "get_campaign"],
+  verify_campaign: ["get_campaign"],
+  verify_campaign_with_votes: ["get_campaign"],
+  set_personal_cap: ["get_personal_cap"],
+  remove_personal_cap: ["get_personal_cap"],
+  claim_reserve: ["get_campaign_reserve", "get_campaign"],
+  update_platform_fee: ["get_platform_fee"],
+};
+
+function invalidateViewsAfterWrite(operation: string): void {
+  for (const method of WRITE_INVALIDATED_VIEWS[operation] ?? []) {
+    clearContractCacheByMethod(method);
+  }
 }
 
 /**
@@ -604,6 +623,7 @@ export async function buildAndSubmitTransaction(
 
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
+  invalidateViewsAfterWrite(operation);
   return getResult!;
 }
 
@@ -632,10 +652,7 @@ async function invokeViewMethod(
 
   const contract = new Contract(CONTRACT_ADDRESS);
 
-  const zeroKeyPair = Keypair.random();
-  const zeroAccount = new Account(zeroKeyPair.publicKey(), "0");
-
-  const txBuilder = new TransactionBuilder(zeroAccount, {
+  const txBuilder = new TransactionBuilder(VIEW_SOURCE_ACCOUNT, {
     fee: BASE_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
   });

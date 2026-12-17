@@ -18,11 +18,11 @@ jest.mock("@/lib/socialWallet", () => ({
   socialSigner: null,
 }));
 
-const mockIsConnected = isConnected as jest.Mock;
-const mockIsAllowed = isAllowed as jest.Mock;
-const mockGetAddress = getAddress as jest.Mock;
-const mockGetNetwork = getNetwork as jest.Mock;
-const mockUseToast = useToast as jest.Mock;
+const mockIsConnected = jest.mocked(isConnected);
+const mockIsAllowed = jest.mocked(isAllowed);
+const mockGetAddress = jest.mocked(getAddress);
+const mockGetNetwork = jest.mocked(getNetwork);
+const mockUseToast = jest.mocked(useToast);
 
 const mockShowError = jest.fn();
 const mockShowWarning = jest.fn();
