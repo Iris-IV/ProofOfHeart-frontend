@@ -6,14 +6,15 @@ export function getStellarNetworkKey(): string {
   return passphrase.toLowerCase().includes("test") ? "testnet" : "mainnet";
 }
 
-function getHorizonServerUrl(): string {
+export function getHorizonUrl(): string {
+  if (process.env.NEXT_PUBLIC_HORIZON_URL) return process.env.NEXT_PUBLIC_HORIZON_URL;
   return getStellarNetworkKey() === "testnet"
     ? "https://horizon-testnet.stellar.org"
     : "https://horizon.stellar.org";
 }
 
 export async function getStellarBalance(publicKey: string): Promise<number> {
-  const server = new Horizon.Server(getHorizonServerUrl());
+  const server = new Horizon.Server(getHorizonUrl());
   try {
     const account = await server.loadAccount(publicKey);
     const xlmBalance = account.balances.find(
