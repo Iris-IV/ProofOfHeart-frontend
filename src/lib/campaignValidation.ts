@@ -214,9 +214,11 @@ export function validateForm(
 ): FormErrorKeys {
   const errors: FormErrorKeys = {};
 
-  if (title.trim().length < 1) {
+  const titleTrimmed = title.trim();
+  const titleByteLength = new TextEncoder().encode(titleTrimmed).length;
+  if (titleByteLength < 1) {
     errors.title = "validationTitleRequired";
-  } else if (title.trim().length > 100) {
+  } else if (titleByteLength > 100) {
     errors.title = "validationTitleTooLong";
   }
 

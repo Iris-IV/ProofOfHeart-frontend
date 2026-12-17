@@ -50,7 +50,7 @@ export default function RevenueSharingPanel({
     campaign.category === Category.EducationalStartup && campaign.has_revenue_sharing;
 
   const { revenuePool, contribution, claimed, contributorShare, claimable, isLoading, refetch } =
-    useRevenueSharing(campaign.id, publicKey, campaign.amount_raised, isRevenueSharingEligible);
+    useRevenueSharing(campaign.id, publicKey, campaign.effective_amount_raised ?? campaign.amount_raised, isRevenueSharingEligible);
 
   const isCreator = isSameAddress(publicKey, campaign.creator);
   const canShowCreatorControls = showCreatorControls && isCreator;
@@ -69,20 +69,22 @@ export default function RevenueSharingPanel({
   const hasContribution = contribution > BigInt(0);
 
   const breakdown = useMemo(() => {
-    if (campaign.amount_raised <= BigInt(0)) {
+    const effectiveRaised = campaign.effective_amount_raised ?? campaign.amount_raised;
+    if (effectiveRaised <= BigInt(0)) {
       return "No contributor share is available until the campaign has raised funds.";
     }
 
-    return `${formatXlm(contribution)} XLM contribution × ${formatXlm(revenuePool)} XLM pool ÷ ${formatXlm(campaign.amount_raised)} XLM raised = ${formatXlm(contributorShare)} XLM`;
-  }, [campaign.amount_raised, contribution, contributorShare, locale, revenuePool]);
+    return `${formatXlm(contribution)} XLM contribution × ${formatXlm(revenuePool)} XLM pool ÷ ${formatXlm(effectiveRaised)} XLM raised = ${formatXlm(contributorShare)} XLM`;
+  }, [campaign.effective_amount_raised, campaign.amount_raised, contribution, contributorShare, locale, revenuePool]);
 
   const contributorSharePercentage = useMemo(() => {
-    if (campaign.amount_raised <= BigInt(0)) {
+    const effectiveRaised = campaign.effective_amount_raised ?? campaign.amount_raised;
+    if (effectiveRaised <= BigInt(0)) {
       return "0";
     }
-    const percentage = (Number(contribution) / Number(campaign.amount_raised)) * 100;
+    const percentage = (Number(contribution) / Number(effectiveRaised)) * 100;
     return percentage.toFixed(2);
-  }, [campaign.amount_raised, contribution]);
+  }, [campaign.effective_amount_raised, campaign.amount_raised, contribution]);
 
   if (!isRevenueSharingEligible) {
     return null;

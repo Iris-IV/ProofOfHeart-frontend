@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pinImageToIpfs } from "@/lib/ipfsUpload";
 import { validateAltText, validateImageFile } from "@/lib/imageValidation";
+import { checkImageContent } from "@/lib/imageSniff";
 import { createRateLimiter, getClientIp } from "@/lib/rateLimit";
 
 const uploadRateLimiter = createRateLimiter("image_uploads", 60_000, 5);
@@ -37,6 +38,12 @@ export async function POST(req: NextRequest) {
       { message: validation.error ?? "Invalid image file" },
       { status: 400 },
     );
+  }
+
+  // The MIME type is client-supplied, so check the actual bytes too.
+  const content = await checkImageContent(file, file.type);
+  if (!content.valid) {
+    return NextResponse.json({ message: content.error ?? "Invalid image file" }, { status: 400 });
   }
 
   if (!(await uploadRateLimiter.check(getClientIp(req)))) {

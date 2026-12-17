@@ -179,7 +179,8 @@ export const CreateCommentBodySchema = z.object({
     .min(1, "Content is required")
     .max(2000, "Content must be at most 2000 characters"),
   authorAddress: z.string({ required_error: "Author address is required" }).min(1),
-  timestamp: z.number().optional(),
+  timestamp: z.number({ required_error: "Timestamp is required" }),
+  nonce: z.string({ required_error: "Nonce is required" }).min(1),
   parentId: z.string().nullable().optional().default(null),
   signature: z.string({ required_error: "Signature is required" }).min(1),
 });

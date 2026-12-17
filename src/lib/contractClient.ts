@@ -3,7 +3,6 @@ import {
   Address,
   BASE_FEE,
   Contract,
-  Keypair,
   Memo,
   Transaction,
   TransactionBuilder,
@@ -165,6 +164,10 @@ interface CacheEntry<T> {
 
 // Cache storage: method_args -> { value, timestamp }
 const contractCallCache = new Map<string, CacheEntry<unknown>>();
+const VIEW_SOURCE_ACCOUNT = new Account(
+  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "0",
+);
 
 // Default TTL: 30 seconds for view methods
 const DEFAULT_CACHE_TTL_MS = 30_000;
@@ -223,6 +226,22 @@ export function clearContractCacheByMethod(method: string): void {
   keysToDelete.forEach((key) => contractCallCache.delete(key));
 }
 
+const WRITE_INVALIDATED_VIEWS: Record<string, readonly string[]> = {
+  vote_on_campaign: ["has_voted", "get_approve_votes", "get_reject_votes", "get_campaign"],
+  verify_campaign: ["get_campaign"],
+  verify_campaign_with_votes: ["get_campaign"],
+  set_personal_cap: ["get_personal_cap"],
+  remove_personal_cap: ["get_personal_cap"],
+  claim_reserve: ["get_campaign_reserve", "get_campaign"],
+  update_platform_fee: ["get_platform_fee"],
+};
+
+function invalidateViewsAfterWrite(operation: string): void {
+  for (const method of WRITE_INVALIDATED_VIEWS[operation] ?? []) {
+    clearContractCacheByMethod(method);
+  }
+}
+
 /**
  * Discards the cached RPC client so the next call builds a fresh one.
  * Exported for tests and for callers that want to force a reconnect.
@@ -241,13 +260,8 @@ export function clearContractCallCache(): void {
   contractCallCache.clear();
 }
 
-const CONNECTION_ERROR_PATTERNS = [
-  "fetch failed",
-  "failed to fetch",
-  "network error",
-  "networkerror",
-  "load failed",
-  "socket hang up",
+/** Node and undici error codes that mean the transport failed rather than the node answering. */
+const CONNECTION_ERROR_CODES = new Set([
   "econnrefused",
   "econnreset",
   "econnaborted",
@@ -255,30 +269,34 @@ const CONNECTION_ERROR_PATTERNS = [
   "etimedout",
   "enotfound",
   "eai_again",
-  // These three are deliberately broad. They also match a user-cancelled abort
-  // and our own poll timeout, neither of which is a transport failure. The only
-  // consequence is an unnecessary reconnect on the next call, which is cheaper
-  // than holding on to a client that a real timeout has left unusable.
-  "timeout",
-  "timed out",
-  "aborted",
-];
+  "und_err_socket",
+  "und_err_connect_timeout",
+  "und_err_headers_timeout",
+  "und_err_body_timeout",
+]);
+
+/** Messages fetch uses for network failures. They only count on a TypeError, never on contract text. */
+const FETCH_TYPE_ERROR_MESSAGES = ["fetch failed", "failed to fetch", "networkerror", "load failed"];
 
 /**
- * True when the failure looks like a transport problem (DNS, refused/reset
- * connection, timeout) rather than a response the RPC node actually produced.
- * Walks the `cause` chain because undici reports `TypeError: fetch failed`
- * with the real syscall error nested underneath.
+ * True when the failure is a transport problem: a socket error code, a fetch TypeError, or an
+ * AbortError/TimeoutError. Matching is by code and type, never by message text, so a contract error
+ * that happens to contain "timeout" is not retried as a connection error. Walks the `cause` chain
+ * because undici reports `TypeError: fetch failed` with the real syscall error nested underneath.
  */
-function isConnectionError(error: unknown): boolean {
+export function isConnectionError(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; current && depth < 5; depth += 1) {
-    if (typeof current === "object" && "code" in current) {
+    if (typeof current === "object") {
       const code = String((current as { code?: unknown }).code ?? "").toLowerCase();
-      if (code && CONNECTION_ERROR_PATTERNS.includes(code)) return true;
+      if (code && CONNECTION_ERROR_CODES.has(code)) return true;
+      const name = (current as { name?: unknown }).name;
+      if (name === "AbortError" || name === "TimeoutError") return true;
+      if (current instanceof TypeError) {
+        const message = current.message.toLowerCase();
+        if (FETCH_TYPE_ERROR_MESSAGES.some((pattern) => message.includes(pattern))) return true;
+      }
     }
-    const message = (current instanceof Error ? current.message : String(current)).toLowerCase();
-    if (CONNECTION_ERROR_PATTERNS.some((pattern) => message.includes(pattern))) return true;
     current = current instanceof Error ? current.cause : null;
   }
   return false;
@@ -605,6 +623,7 @@ export async function buildAndSubmitTransaction(
 
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
+  invalidateViewsAfterWrite(operation);
   return getResult!;
 }
 
@@ -633,10 +652,7 @@ async function invokeViewMethod(
 
   const contract = new Contract(CONTRACT_ADDRESS);
 
-  const zeroKeyPair = Keypair.random();
-  const zeroAccount = new Account(zeroKeyPair.publicKey(), "0");
-
-  const txBuilder = new TransactionBuilder(zeroAccount, {
+  const txBuilder = new TransactionBuilder(VIEW_SOURCE_ACCOUNT, {
     fee: BASE_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
   });
@@ -2303,6 +2319,12 @@ export async function cancelCampaign(
       ...options,
       operation: "cancel_campaign",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "cancel_campaign",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -2345,6 +2367,8 @@ export async function claimRefund(
       action: "claim_refund",
       txHash: txResult.txHash,
     });
+    clearContractCacheByMethod("get_contribution");
+    clearContractCacheByMethod("get_campaign");
     return txResult.txHash;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -2378,8 +2402,22 @@ export async function depositRevenue(
       ...options,
       operation: "deposit_revenue",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "deposit_revenue",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "deposit_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2410,6 +2448,14 @@ export async function claimRevenue(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "claim_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2442,6 +2488,14 @@ export async function claimCreatorRevenue(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "claim_creator_revenue",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2473,8 +2527,22 @@ async function submitBookmarkTx(
       operation: method,
     });
     clearBookmarkCache();
+    appendWalletTransaction({
+      walletAddress: user,
+      campaignId: 0,
+      action: method,
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      method,
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2606,8 +2674,22 @@ export async function verifyCampaign(
       ...options,
       operation: "verify_campaign",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId,
+      action: "verify_campaign",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "verify_campaign",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2630,8 +2712,22 @@ export async function updatePlatformFee(
       ...options,
       operation: "update_platform_fee",
     });
+    appendWalletTransaction({
+      walletAddress: callerAddress,
+      campaignId: 0,
+      action: "update_platform_fee",
+      txHash: txResult.txHash,
+    });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "update_platform_fee",
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2657,6 +2753,14 @@ export async function updateAdmin(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "update_admin",
+      0,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
@@ -2981,6 +3085,7 @@ export async function voteOnCampaign(
   approve: boolean,
   options?: TransactionLifecycleOptions,
 ): Promise<string> {
+  validateStellarAddress(voter);
   if (USE_MOCKS) {
     return emitMockLifecycle(
       `mock_tx_vote_${campaignId}_${approve ? "approve" : "reject"}`,
@@ -3041,6 +3146,14 @@ export async function verifyCampaignWithVotes(
     });
     return txResult.txHash;
   } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    const errorCode = getContractErrorCode(err);
+    captureTransactionError(
+      "verify_campaign_with_votes",
+      campaignId,
+      error,
+      errorCode ? String(errorCode) : undefined,
+    );
     throw new Error(parseContractError(err));
   }
 }
