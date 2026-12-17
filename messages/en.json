@@ -97,6 +97,7 @@
     "refundSuccess": "Refund claimed successfully.",
     "revenueSuccess": "Revenue claimed successfully.",
     "actionContribute": "Contribution",
+    "actionCancelCampaign": "Campaign cancelled",
     "actionClaimRefund": "Refund claim",
     "actionClaimRevenue": "Revenue claim",
     "actionDepositRevenue": "Revenue deposit",

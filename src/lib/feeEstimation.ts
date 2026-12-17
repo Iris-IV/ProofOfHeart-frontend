@@ -41,6 +41,58 @@ export interface FeeEstimateRange {
   isCongested: boolean;
 }
 
+/** The protocol minimum inclusion bid, in stroops. */
+export const MIN_INCLUSION_FEE_STROOPS = 100n;
+
+/**
+ * Upper bound for the inclusion bid selected from RPC fee stats. This keeps a
+ * stale or maliciously high fee distribution from surprising the signer.
+ */
+export const MAX_INCLUSION_FEE_STROOPS = 1_000_000n;
+
+export interface SorobanFeeDistribution {
+  p90?: string;
+  p95?: string;
+  p99?: string;
+  mode?: string;
+  max?: string;
+}
+
+export interface SorobanFeeStats {
+  sorobanInclusionFee?: SorobanFeeDistribution;
+}
+
+/**
+ * Select a recent Soroban inclusion bid from RPC fee stats.
+ *
+ * The 90th percentile is a useful default: it follows congestion without
+ * bidding the observed maximum, and the hard cap keeps the wallet prompt
+ * bounded. Invalid or missing stats fall back to the protocol minimum.
+ */
+export function recommendedInclusionFeeStroops(
+  stats: SorobanFeeStats,
+  options: { percentile?: "p90" | "p95" | "p99"; maxStroops?: bigint } = {},
+): bigint {
+  const distribution = stats.sorobanInclusionFee;
+  const percentile = options.percentile ?? "p90";
+  const cap = options.maxStroops ?? MAX_INCLUSION_FEE_STROOPS;
+  const raw = distribution?.[percentile] ?? distribution?.mode ?? distribution?.max;
+
+  let observed = MIN_INCLUSION_FEE_STROOPS;
+  try {
+    if (raw !== undefined) observed = BigInt(raw);
+  } catch {
+    observed = MIN_INCLUSION_FEE_STROOPS;
+  }
+
+  if (cap < MIN_INCLUSION_FEE_STROOPS) return MIN_INCLUSION_FEE_STROOPS;
+  return observed < MIN_INCLUSION_FEE_STROOPS
+    ? MIN_INCLUSION_FEE_STROOPS
+    : observed > cap
+      ? cap
+      : observed;
+}
+
 /** Minimum multiplier applied even when the network looks idle. */
 const MIN_SURGE_MULTIPLIER = 1;
 /** Multiplier used once recent fees indicate real congestion. */

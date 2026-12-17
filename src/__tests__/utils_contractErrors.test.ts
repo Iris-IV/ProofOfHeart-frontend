@@ -1,4 +1,10 @@
-import { normalizeContractError, parseContractError } from "../utils/contractErrors";
+import {
+  ContractCallError,
+  ContractError,
+  normalizeContractError,
+  parseContractError,
+  toContractCallError,
+} from "../utils/contractErrors";
 
 describe("parseContractError", () => {
   it("handles Error(Contract, #n) format", () => {
@@ -46,5 +52,21 @@ describe("parseContractError", () => {
     expect(parseContractError("Just a string")).toBe("Just a string");
     expect(parseContractError({})).toBe("ContractErrors.UnexpectedError");
     expect(parseContractError(null)).toBe("ContractErrors.UnexpectedError");
+  });
+
+  it("preserves the contract code and original cause for writes", () => {
+    const cause = new Error("Error(Contract, #47)");
+    const typed = toContractCallError(cause, "tx-hash");
+
+    expect(typed).toBeInstanceOf(ContractCallError);
+    expect(typed.code).toBe(ContractError.BookmarkLimitReached);
+    expect(typed.message).toBe("ContractErrors.BookmarkLimitReached");
+    expect(typed.cause).toBe(cause);
+    expect(typed.txHash).toBe("tx-hash");
+  });
+
+  it("recovers codes from translated errors without message matching at call sites", () => {
+    const typed = toContractCallError(new Error("ContractErrors.CampaignAlreadyBookmarked"));
+    expect(typed.code).toBe(ContractError.CampaignAlreadyBookmarked);
   });
 });
