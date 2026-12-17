@@ -78,7 +78,12 @@ const NETWORK_PASSPHRASE =
   process.env.NEXT_PUBLIC_NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015";
 
 export type TransactionLifecyclePhase =
-  "building" | "signing" | "submitting" | "confirming" | "confirmed" | "failed";
+  | "building"
+  | "signing"
+  | "submitting"
+  | "confirming"
+  | "confirmed"
+  | "failed";
 
 export interface TransactionLifecycleUpdate {
   phase: TransactionLifecyclePhase;
@@ -456,6 +461,13 @@ async function requireExistingCreatorAccount(publicKey: string): Promise<void> {
 
 const SEND_TX_RETRY_DELAYS_MS = [100, 200, 400];
 
+/**
+ * `sendTransaction` statuses the node uses once an envelope is in its hands.
+ * PENDING and DUPLICATE both carry a hash that `getTransaction` can confirm.
+ * TRY_AGAIN_LATER is retried; ERROR is terminal.
+ */
+const ACCEPTED_SEND_STATUSES = new Set(["PENDING", "DUPLICATE"]);
+
 export async function buildAndSubmitTransaction(
   sourcePublicKey: string,
   contractOp: xdr.Operation,
@@ -589,16 +601,22 @@ export async function buildAndSubmitTransaction(
     recordObservabilityFailure(classifyRpcFailure(lastSubmissionError, "sendTransaction"), {
       operation,
     });
-    throw lastSubmissionError;
+    throw lastSubmissionError instanceof Error
+      ? lastSubmissionError
+      : new Error("Transaction submission failed.");
   }
 
-  if (submissionResult!.status === "TRY_AGAIN_LATER") {
+  const submissionStatus = submissionResult.status;
+
+  // Retries are exhausted. Do not poll — the node never accepted the envelope.
+  if (submissionStatus === "TRY_AGAIN_LATER") {
+    options?.onStatus?.({ phase: "failed", rpcStatus: submissionStatus });
     recordObservabilityKind(
       "submission_timeout",
       "Transaction submission timed out after retries.",
       {
         operation,
-        rpcStatus: submissionResult!.status,
+        rpcStatus: submissionStatus,
       },
     );
     throw new Error(
@@ -606,17 +624,29 @@ export async function buildAndSubmitTransaction(
     );
   }
 
-  if (submissionResult!.status === "ERROR") {
-    options?.onStatus?.({ phase: "failed", rpcStatus: submissionResult!.status });
+  // Terminal rejection. errorResult (when present) is surfaced; confirmation is not polled.
+  if (submissionStatus === "ERROR") {
+    options?.onStatus?.({ phase: "failed", rpcStatus: submissionStatus });
     recordObservabilityKind("submission_failure", "Transaction submission failed.", {
       operation,
-      rpcStatus: submissionResult!.status,
+      rpcStatus: submissionStatus,
     });
-    throw normalizeContractError(submissionResult!, "Transaction submission failed.");
+    throw normalizeContractError(submissionResult, "Transaction submission failed.");
   }
 
-  const txHash = submissionResult!.hash;
-  options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: submissionResult!.status });
+  // PENDING: accepted into the mempool. DUPLICATE: this envelope was already
+  // submitted — the returned hash is still the one to confirm.
+  if (!ACCEPTED_SEND_STATUSES.has(submissionStatus)) {
+    options?.onStatus?.({ phase: "failed", rpcStatus: submissionStatus });
+    throw new Error(`Unexpected transaction submission status: ${submissionStatus}`);
+  }
+
+  const txHash = submissionResult.hash;
+  if (!txHash) {
+    options?.onStatus?.({ phase: "failed", rpcStatus: submissionStatus });
+    throw new Error("Transaction submission did not return a hash.");
+  }
+  options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: submissionStatus });
 
   const timeoutMs = options?.timeoutMs ?? 90_000;
   const startedAt = Date.now();
@@ -674,7 +704,7 @@ export async function buildAndSubmitTransaction(
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
   invalidateViewsAfterWrite(operation);
-  return getResult!;
+  return getResult;
 }
 
 export function emitMockLifecycle(txHash: string, options?: TransactionLifecycleOptions): string {
@@ -1573,7 +1603,7 @@ export async function claimMilestone(
   }
 }
 
-export function extendCampaignDeadline(
+export async function extendCampaignDeadline(
   campaignId: number,
   additionalDays: number,
   callerAddress: string,

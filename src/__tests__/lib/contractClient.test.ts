@@ -1268,9 +1268,6 @@ describe("contractClient", () => {
       expect(mockServer.sendTransaction).not.toHaveBeenCalled();
     });
   });
- feat/token-admin-emergency-flows
-
-
 
   describe("proof of impact, campaign stats and incident controls (#1773, #1777, #1778)", () => {
     const HASH = "ab".repeat(32);
@@ -1429,6 +1426,4 @@ describe("contractClient", () => {
       expect(parseContractError(new Error("Error(Contract, #24)"))).toBe("ContractErrors.ContractPaused");
     });
   });
-
- main
 });
