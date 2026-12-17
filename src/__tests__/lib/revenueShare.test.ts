@@ -30,6 +30,48 @@ describe("creatorClaimableAmount", () => {
   });
 });
 
+describe("creatorRevenueEntitlement – values above Number.MAX_SAFE_INTEGER (2^53)", () => {
+  // 10,000,000,000 XLM in stroops = 100_000_000_000_0000000 — well above 2^53 (9_007_199_254_740_992).
+  // BigInt arithmetic must stay exact; Number conversion would corrupt the result.
+  const LARGE_POOL = BigInt("100_000_000_000_0000000".replace(/_/g, ""));
+
+  it("retains full precision for a 90% creator share on a large pool", () => {
+    // contributor share bps = 1,000 (10%) → creator keeps 9,000 bps (90%)
+    const expected = (LARGE_POOL * BigInt(9_000)) / BigInt(10_000);
+    expect(creatorRevenueEntitlement(LARGE_POOL, 1_000)).toBe(expected);
+    // sanity: result itself is > 2^53
+    expect(expected > BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+  });
+
+  it("retains full precision for a 50% creator share on a large pool", () => {
+    const expected = LARGE_POOL / BigInt(2);
+    expect(creatorRevenueEntitlement(LARGE_POOL, 5_000)).toBe(expected);
+  });
+
+  it("truncates correctly for a large pool with a 1 bps share (integer division check)", () => {
+    // pool = 2^53 + 1 stroops; creator bps = 9,999; result must not overflow into float
+    const edgePool = BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1);
+    const expected = (edgePool * BigInt(9_999)) / BigInt(10_000);
+    expect(creatorRevenueEntitlement(edgePool, 1)).toBe(expected);
+  });
+});
+
+describe("creatorClaimableAmount – values above Number.MAX_SAFE_INTEGER", () => {
+  it("subtracts a large claimed amount precisely", () => {
+    const entitlement = BigInt("90_000_000_000_0000000".replace(/_/g, ""));
+    const claimed = BigInt("30_000_000_000_0000000".replace(/_/g, ""));
+    const expected = entitlement - claimed;
+    expect(creatorClaimableAmount(entitlement, claimed)).toBe(expected);
+    expect(expected > BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+  });
+
+  it("floors at zero when already-claimed equals entitlement at large scale", () => {
+    const entitlement = BigInt("90_000_000_000_0000000".replace(/_/g, ""));
+    expect(creatorClaimableAmount(entitlement, entitlement)).toBe(BigInt(0));
+    expect(creatorClaimableAmount(entitlement, entitlement + BigInt(1))).toBe(BigInt(0));
+  });
+});
+
 describe("creator claimed bookkeeping", () => {
   beforeEach(() => localStorage.clear());
 
