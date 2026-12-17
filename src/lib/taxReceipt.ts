@@ -221,6 +221,11 @@ export function downloadTaxReceipt(data: TaxReceiptData): void {
   const url = URL.createObjectURL(blob);
   const w = window.open(url, "_blank", "width=700,height=800");
   if (w) {
+    // Sever the opener relationship so the receipt page cannot navigate this
+    // window via window.opener (#2018). Done explicitly rather than via the
+    // "noopener" feature string because Firefox returns null for noopener
+    // pop-ups, which would prevent the w.print() call below.
+    try { w.opener = null; } catch (_) { /* blocked on cross-origin guard */ }
     w.onload = () => {
       w.focus();
       w.print();
