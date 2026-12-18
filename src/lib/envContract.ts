@@ -119,6 +119,16 @@ export const ENV_CONTRACT = [
     fallback: "https://soroban-testnet.stellar.org",
   },
   {
+    name: "NEXT_PUBLIC_HORIZON_URL",
+    scope: "client",
+    value: "url",
+    required: false,
+    secret: false,
+    description:
+      "Horizon REST endpoint used to fetch account balances. Defaults to the well-known testnet or mainnet URL derived from NEXT_PUBLIC_STELLAR_NETWORK.",
+    fallback: "derived from NEXT_PUBLIC_STELLAR_NETWORK",
+  },
+  {
     name: "NEXT_PUBLIC_CONTRACT_ADDRESS",
     scope: "client",
     value: "stellar-contract",

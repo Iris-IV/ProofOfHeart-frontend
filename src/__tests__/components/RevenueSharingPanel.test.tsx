@@ -218,6 +218,77 @@ describe("RevenueSharingPanel", () => {
     });
   });
 
+  describe("share math for large values (above 2^53 stroops) (#1981)", () => {
+    // 10 billion XLM raised / 1 billion XLM contributed — both above Number.MAX_SAFE_INTEGER
+    const LARGE_RAISED = BigInt("100_000_000_000_0000000".replace(/_/g, ""));
+    const LARGE_CONTRIBUTION = BigInt("10_000_000_000_0000000".replace(/_/g, ""));
+    const LARGE_POOL = BigInt("50_000_000_000_0000000".replace(/_/g, ""));
+    // contributor share = contribution / raised × pool = 10% × 50B XLM = 5B XLM
+    const LARGE_CONTRIBUTOR_SHARE = BigInt("5_000_000_000_0000000".replace(/_/g, ""));
+
+    it("renders contributor share XLM correctly for amounts above Number.MAX_SAFE_INTEGER", () => {
+      mockRevenueSharing({
+        revenuePool: LARGE_POOL,
+        contribution: LARGE_CONTRIBUTION,
+        claimed: BigInt(0),
+        contributorShare: LARGE_CONTRIBUTOR_SHARE,
+        claimable: LARGE_CONTRIBUTOR_SHARE,
+      });
+      render(
+        <RevenueSharingPanel
+          campaign={makeCampaign({ amount_raised: LARGE_RAISED })}
+        />,
+      );
+
+      // The "Your Share" tile must display the bigint-safe value, not a float-corrupted one
+      expect(screen.getByText("Your Share")).toBeInTheDocument();
+      // 5_000_000_000_0000000 stroops = 500,000,000,000 XLM
+      expect(screen.getByText("500,000,000,000 XLM")).toBeInTheDocument();
+    });
+
+    it("renders pro-rata breakdown string correctly for large amounts", () => {
+      mockRevenueSharing({
+        revenuePool: LARGE_POOL,
+        contribution: LARGE_CONTRIBUTION,
+        claimed: BigInt(0),
+        contributorShare: LARGE_CONTRIBUTOR_SHARE,
+        claimable: LARGE_CONTRIBUTOR_SHARE,
+      });
+      render(
+        <RevenueSharingPanel
+          campaign={makeCampaign({ amount_raised: LARGE_RAISED })}
+        />,
+      );
+
+      expect(
+        screen.getByText((_content, element) =>
+          (element?.textContent ?? "").includes("1,000,000,000,000 XLM contribution"),
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("renders creator entitlement correctly for a large pool (90% retained)", () => {
+      mockWallet(CREATOR);
+      mockRevenueSharing({
+        revenuePool: LARGE_POOL,
+        contribution: BigInt(0),
+        claimed: BigInt(0),
+        contributorShare: BigInt(0),
+        claimable: BigInt(0),
+      });
+      render(
+        <RevenueSharingPanel
+          campaign={makeCampaign({ amount_raised: LARGE_RAISED })}
+        />,
+      );
+
+      // creator keeps 90% of LARGE_POOL = 45_000_000_000_0000000 stroops = 4,500,000,000,000 XLM
+      expect(screen.getByTestId("creator-claimable")).toHaveTextContent(
+        "4,500,000,000,000 XLM",
+      );
+    });
+  });
+
   it("only renders for EducationalStartup campaigns with revenue sharing enabled", () => {
     const { container, rerender } = render(
       <RevenueSharingPanel

@@ -47,9 +47,48 @@ export function parseCreatorProfile(raw: string | null): CreatorProfile {
   }
 }
 
-/** Local presentation preferences; never a source of verification or identity. */
-export function saveCreatorProfile(address: string, profile: CreatorProfile): void {
+export async function saveCreatorProfile(address: string, profile: CreatorProfile): Promise<void> {
   const validated = profileSchema.parse(profile);
   window.localStorage.setItem(creatorProfileKey(address), JSON.stringify(validated));
   window.dispatchEvent(new Event("poh:creator-profile-changed"));
+
+  try {
+    const formData = new FormData();
+    formData.append("address", address);
+    formData.append("displayName", validated.displayName);
+
+    for (const [key, url] of Object.entries(validated.links)) {
+      formData.append(`links.${key}`, url);
+    }
+
+    if (validated.banner && validated.banner.startsWith("data:")) {
+      const response = await fetch(validated.banner);
+      const blob = await response.blob();
+      formData.append("banner", blob, "banner.jpg");
+    } else if (validated.banner) {
+      formData.append("banner", validated.banner);
+    }
+
+    await fetch("/api/creator-profile", {
+      method: "POST",
+      body: formData,
+    });
+  } catch (err) {
+    console.error("Failed to sync profile to server:", err);
+  }
+}
+
+export async function loadCreatorProfile(address: string): Promise<CreatorProfile> {
+  try {
+    const response = await fetch(`/api/creator-profile?address=${encodeURIComponent(address)}`);
+    if (response.ok) {
+      const data = await response.json();
+      if (data) return profileSchema.parse(data);
+    }
+  } catch (err) {
+    console.error("Failed to load profile from server:", err);
+  }
+
+  const raw = typeof window !== "undefined" ? window.localStorage.getItem(creatorProfileKey(address)) : null;
+  return parseCreatorProfile(raw);
 }

@@ -1,13 +1,15 @@
-import {
-  Contract,
-  nativeToScVal,
-} from "@stellar/stellar-sdk";
+import { Contract, nativeToScVal } from "@stellar/stellar-sdk";
 import { getSignerAddress } from "./walletSigner";
-import { parseContractError } from "../utils/contractErrors";
-import { buildAndSubmitTransaction, emitMockLifecycle, TransactionLifecycleOptions } from "./contractClient";
+import { toContractCallError } from "../utils/contractErrors";
+import {
+  buildAndSubmitTransaction,
+  emitMockLifecycle,
+  TransactionLifecycleOptions,
+} from "./contractClient";
 
 const USE_MOCKS = typeof process !== "undefined" && process.env.NEXT_PUBLIC_USE_MOCKS === "true";
-const CONTRACT_ADDRESS = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS ?? process.env.NEXT_PUBLIC_CONTRACT_ID ?? "";
+const CONTRACT_ADDRESS =
+  process.env.NEXT_PUBLIC_CONTRACT_ADDRESS ?? process.env.NEXT_PUBLIC_CONTRACT_ID ?? "";
 
 export async function setCampaignFeeOverride(
   campaignId: number,
@@ -38,7 +40,7 @@ export async function setCampaignFeeOverride(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -71,7 +73,7 @@ export async function setCategoryDurationCap(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -87,10 +89,7 @@ export async function removeCategoryDurationCap(
 
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
-  const op = contract.call(
-    "remove_category_duration_cap",
-    nativeToScVal(category, { type: "u8" }),
-  );
+  const op = contract.call("remove_category_duration_cap", nativeToScVal(category, { type: "u8" }));
 
   try {
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
@@ -99,7 +98,7 @@ export async function removeCategoryDurationCap(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -127,7 +126,7 @@ export async function setMinCampaignFundingGoal(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -155,7 +154,7 @@ export async function setMaxCampaignFundingGoal(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -171,10 +170,7 @@ export async function setMaxContributionPerTx(
 
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
-  const op = contract.call(
-    "set_max_contribution_per_tx",
-    nativeToScVal(amount, { type: "i128" }),
-  );
+  const op = contract.call("set_max_contribution_per_tx", nativeToScVal(amount, { type: "i128" }));
 
   try {
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
@@ -183,7 +179,7 @@ export async function setMaxContributionPerTx(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -199,10 +195,7 @@ export async function setCancellationPenaltyBps(
 
   const callerAddress = await getSignerAddress();
   const contract = new Contract(CONTRACT_ADDRESS);
-  const op = contract.call(
-    "set_cancellation_penalty_bps",
-    nativeToScVal(bps, { type: "u32" }),
-  );
+  const op = contract.call("set_cancellation_penalty_bps", nativeToScVal(bps, { type: "u32" }));
 
   try {
     const txResult = await buildAndSubmitTransaction(callerAddress, op, {
@@ -211,7 +204,7 @@ export async function setCancellationPenaltyBps(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }
 
@@ -241,6 +234,6 @@ export async function setVestingParams(
     });
     return txResult.txHash;
   } catch (err) {
-    throw new Error(parseContractError(err));
+    throw toContractCallError(err);
   }
 }

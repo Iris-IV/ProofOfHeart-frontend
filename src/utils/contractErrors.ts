@@ -161,6 +161,30 @@ export class ContractErrorException extends Error {
   }
 }
 
+/**
+ * Stable error shape exposed by contract write helpers.
+ *
+ * `code` is null for transport, wallet, and other non-contract failures. The
+ * original thrown value remains available through `cause`, while `txHash` is
+ * populated when a failure happened after submission.
+ */
+export class ContractCallError extends Error {
+  public readonly code: ContractError | null;
+  public readonly txHash?: string;
+  public readonly cause: unknown;
+
+  constructor(
+    message: string,
+    options: { code: ContractError | null; cause: unknown; txHash?: string },
+  ) {
+    super(message);
+    this.name = "ContractCallError";
+    this.code = options.code;
+    this.cause = options.cause;
+    this.txHash = options.txHash;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -170,6 +194,9 @@ export class ContractErrorException extends Error {
  * Returns null if the error doesn't match a known contract error format.
  */
 export function getContractErrorCode(error: unknown): ContractError | null {
+  if (error instanceof ContractCallError) {
+    return error.code;
+  }
   if (error instanceof ContractErrorException) {
     return error.code;
   }
@@ -225,6 +252,11 @@ export function getContractErrorCode(error: unknown): ContractError | null {
         return code;
       }
     }
+
+    const translationEntry = Object.entries(errorTranslationKeys).find(
+      ([, translationKey]) => translationKey === message,
+    );
+    if (translationEntry) return Number(translationEntry[0]);
   }
 
   return null;
@@ -286,7 +318,7 @@ export function normalizeContractError(
  */
 export function contractErrorKey(code: number): string {
   if (code in ContractError) {
-    return errorTranslationKeys[code] ?? FALLBACK_KEY;
+    return errorTranslationKeys[code as ContractError] ?? FALLBACK_KEY;
   }
   return FALLBACK_KEY;
 }
@@ -331,4 +363,23 @@ export function parseContractError(error: unknown): string {
   }
 
   return FALLBACK_KEY;
+}
+
+/** Convert any contract-client failure into the stable typed write error. */
+export function toContractCallError(error: unknown, txHash?: string): ContractCallError {
+  if (error instanceof ContractCallError) {
+    return txHash && !error.txHash
+      ? new ContractCallError(error.message, {
+          code: error.code,
+          cause: error.cause,
+          txHash,
+        })
+      : error;
+  }
+
+  return new ContractCallError(parseContractError(error), {
+    code: getContractErrorCode(error),
+    cause: error,
+    txHash,
+  });
 }

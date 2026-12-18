@@ -158,11 +158,12 @@ environment-configurable; change them in code with a test update.
 
 ## Current integration status
 
-The donation modal uses the simulation-based estimate (§1) with the static fallback (§2).
-`estimateFeeRange` / `recommendedFeeCapStroops` (§3) are implemented and tested but are **not yet
-called from any component**; wiring them in means fetching `getFeeStats()` from the RPC, building the
-range, showing `typical – worstCase` in the UI and passing `recommendedFeeCapStroops` as the
-transaction fee ceiling.
+The transaction builder reads Soroban `getFeeStats()` before simulation and bids the bounded p90
+inclusion fee (`recommendedInclusionFeeStroops`), falling back to the protocol minimum when fee
+stats are unavailable. The assembled total fee cap is exposed through the transaction lifecycle
+callback before signing, and the main campaign/donation flows show it to the user. The broader
+`estimateFeeRange` / `recommendedFeeCapStroops` helpers remain available for range-based fee
+displays.
 
 ## Related
 

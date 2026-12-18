@@ -9,6 +9,7 @@ import {
 
 export type WalletTransactionAction =
   | "contribute"
+  | "cancel_campaign"
   | "claim_refund"
   | "claim_revenue"
   | "claim_reserve"

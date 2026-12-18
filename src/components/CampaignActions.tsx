@@ -42,6 +42,7 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
   const { showSuccess, showError, showWarning } = useToast();
   const { invoke, isPending } = useWriteGuard();
   const [txPhase, setTxPhase] = useState<TransactionLifecyclePhase | null>(null);
+  const [txFeeStroops, setTxFeeStroops] = useState<bigint | null>(null);
   const [contributionAmount, setContributionAmount] = useState("");
   const [revenueAmount, setRevenueAmount] = useState("");
   const [showRevenueInput, setShowRevenueInput] = useState(false);
@@ -67,10 +68,16 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
     successMsg: string,
   ) => {
     setTxPhase(null);
+    setTxFeeStroops(null);
     const result = await invoke(actionKey, campaign.id, async () => {
       try {
         const txHash = await withActionTimeout(
-          action({ onStatus: ({ phase }) => setTxPhase(phase) }),
+          action({
+            onStatus: ({ phase, feeStroops }) => {
+              setTxPhase(phase);
+              if (feeStroops !== undefined) setTxFeeStroops(feeStroops);
+            },
+          }),
         );
         showSuccess(successMsg);
         if (onActionSuccess) onActionSuccess();
@@ -80,6 +87,7 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
         throw err;
       } finally {
         setTxPhase(null);
+        setTxFeeStroops(null);
       }
     });
     return result;
@@ -122,11 +130,15 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
       return;
     }
     setTxPhase(null);
+    setTxFeeStroops(null);
     await invoke("contribute", campaign.id, async () => {
       try {
         await withActionTimeout(
           contribute(campaign.id, publicKey, xlmToStroops(contributionAmount), {
-            onStatus: ({ phase }) => setTxPhase(phase),
+            onStatus: ({ phase, feeStroops }) => {
+              setTxPhase(phase);
+              if (feeStroops !== undefined) setTxFeeStroops(feeStroops);
+            },
           }),
         );
         setContributionAmount("");
@@ -137,6 +149,7 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
         throw err;
       } finally {
         setTxPhase(null);
+        setTxFeeStroops(null);
       }
     });
   }, [
@@ -175,6 +188,11 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
 
   return (
     <div className="space-y-4">
+      {txFeeStroops !== null && txPhase && (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400" role="status">
+          Network fee cap: {formatAmount(txFeeStroops, locale, { maximumFractionDigits: 7 })} XLM
+        </p>
+      )}
       {!isCreator && (
         <div className="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-5">
           <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-50 mb-2">
@@ -378,7 +396,8 @@ export default function CampaignActions({ campaign, onActionSuccess }: CampaignA
               disabled={
                 isPending("claimRefund", campaign.id) ||
                 !isContributor ||
-                (!campaign.is_cancelled && !(isExpired && campaign.amount_raised < campaign.funding_goal))
+                (!campaign.is_cancelled &&
+                  !(isExpired && campaign.amount_raised < campaign.funding_goal))
               }
               title={
                 !isContributor
