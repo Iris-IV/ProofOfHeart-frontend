@@ -523,28 +523,8 @@ export async function buildAndSubmitTransaction(
 
   const preparedTx = rpc.assembleTransaction(builtTx, simulated).build();
 
-  const adminRecoveryOperations = new Set([
-    "init",
-    "unpause",
-    "pause",
-    "set_paused",
-    "emergency_pause",
-    "set_creation_disabled",
-    "set_token_allowed",
-    "propose_token_update",
-    "accept_token_update",
-    "cancel_token_update",
-    "emergency_withdraw",
-    "execute_emergency_withdrawal",
-    "cancel_emergency_withdrawal",
-  ]);
-  if (!adminRecoveryOperations.has(operation)) {
-    const { isPaused, isCreationDisabled } = await getPlatformStatus(true);
-    if (isPaused) throw new Error("The platform is temporarily paused. Transactions are disabled.");
-    if (operation === "create_campaign" && isCreationDisabled) {
-      throw new Error("Campaign creation is temporarily disabled.");
-    }
-  }
+import { decodeCampaign } from "./contract/decoders";
+import { isSequenceCurrent } from "./contract/cache";
 
   const feeStroops = BigInt(preparedTx.fee);
   options?.onStatus?.({
@@ -648,58 +628,22 @@ export async function buildAndSubmitTransaction(
   }
   options?.onStatus?.({ phase: "confirming", txHash, rpcStatus: submissionStatus });
 
-  const timeoutMs = options?.timeoutMs ?? 90_000;
-  const startedAt = Date.now();
-  let pollDelay = 1_000;
-  let getResult;
-  try {
-    getResult = await withRpcServer((server) => server.getTransaction(txHash));
-  } catch (error) {
-    if (!isConnectionError(error)) {
-      recordObservabilityFailure(classifyRpcFailure(error, "getTransaction"), {
-        operation,
-        txHash,
-      });
-      throw error;
-    }
-  }
+export {
+  clearContractCache,
+  clearContractCacheByMethod,
+  clearContractCallCache,
+} from "./contract/cache";
 
-  while (getResult?.status === "NOT_FOUND") {
-    if (Date.now() - startedAt >= timeoutMs) {
-      const explorerUrl = `https://stellar.expert/explorer/testnet/tx/${txHash}`;
-      const message = `Transaction confirmation timed out. The transaction may still be pending. Check the status at: ${explorerUrl}`;
-      options?.onStatus?.({ phase: "failed", txHash, rpcStatus: getResult.status });
-      recordObservabilityKind("confirmation_timeout", message, {
-        operation,
-        rpcStatus: getResult.status,
-        txHash,
-      });
-      throw new Error(message);
-    }
-    await sleep(pollDelay);
-    pollDelay = Math.min(Math.round(pollDelay * 1.5), 6_000);
-    try {
-      getResult = await withRpcServer((server) => server.getTransaction(txHash));
-    } catch (error) {
-      if (!isConnectionError(error)) {
-        recordObservabilityFailure(classifyRpcFailure(error, "getTransaction"), {
-          operation,
-          txHash,
-        });
-        throw error;
-      }
-    }
-  }
+export {
+  buildAndSubmitTransaction,
+  emitMockLifecycle,
+} from "./contract/transactions";
 
-  if (getResult?.status === "FAILED") {
-    options?.onStatus?.({ phase: "failed", txHash, rpcStatus: getResult.status });
-    recordObservabilityKind("confirmation_failed", "Transaction failed on-chain.", {
-      operation,
-      rpcStatus: getResult.status,
-      txHash,
-    });
-    throw normalizeContractError(getResult, "Transaction failed on-chain.");
-  }
+export type {
+  TransactionLifecyclePhase,
+  TransactionLifecycleUpdate,
+  TransactionLifecycleOptions,
+} from "./contract/transactions";
 
   options?.onStatus?.({ phase: "confirmed", txHash, rpcStatus: getResult?.status });
   recordObservabilitySuccess(operation, txHash);
@@ -717,180 +661,177 @@ export function emitMockLifecycle(txHash: string, options?: TransactionLifecycle
   return txHash;
 }
 
-async function invokeViewMethod(
-  method: string,
-  args: xdr.ScVal[] = [],
-  options: { fresh?: boolean } = {},
-): Promise<xdr.ScVal | null> {
-  // Bounds use the existing 30-second cache; safety-critical pre-sign checks
-  // bypass it so a just-paused contract is not represented as writable.
-  const cacheKey = getCacheKey(method, args);
-  if (!options.fresh) {
-    const cached = getCachedValue<xdr.ScVal | null>(cacheKey);
-    // undefined = miss; a cached null retval is a valid hit.
-    if (cached !== undefined) return cached;
-  }
+export {
+  BPS_DENOMINATOR,
+  getMilestones,
+  isMilestoneClaimed,
+  expectedMilestonePayout,
+  verifyMilestone,
+  claimMilestone,
+  extendCampaignDeadline,
+  setMilestones,
+  milestoneFormEntriesToInputs,
+} from "./contract/methods/milestones";
 
-  const contract = new Contract(CONTRACT_ADDRESS);
+export type {
+  MilestoneInput,
+} from "./contract/methods/milestones";
 
-  const txBuilder = new TransactionBuilder(VIEW_SOURCE_ACCOUNT, {
-    fee: BASE_FEE,
-    networkPassphrase: NETWORK_PASSPHRASE,
-  });
-  txBuilder.addOperation(contract.call(method, ...args));
-  txBuilder.setTimeout(30);
+export {
+  getAdmin,
+  getPendingAdmin,
+  EXPECTED_CONTRACT_VERSION,
+  getVersion,
+  getFundingGoalBounds,
+  getPlatformStatus,
+  getMaxContributionPerTx,
+  getLifetimeContribution,
+  getDonationLimits,
+  getPlatformFee,
+} from "./contract/methods/platform";
 
-  const tx = txBuilder.build();
-  let simulated;
-  try {
-    simulated = await withRpcServer((server) => server.simulateTransaction(tx));
-  } catch (error) {
-    recordObservabilityFailure(classifyRpcFailure(error, `simulateTransaction:${method}`), {
-      operation: method,
-    });
-    throw error;
-  }
+export type {
+  FundingGoalBounds,
+  PlatformStatus,
+} from "./contract/methods/platform";
 
-  if (rpc.Api.isSimulationError(simulated)) {
-    const simulationError = normalizeContractError(simulated, `View call ${method} failed.`);
-    recordObservabilityFailure(classifySimulationFailure(simulationError, method), {
-      operation: method,
-    });
-    throw simulationError;
-  }
+export {
+  init,
+  batchContribute,
+  createCampaign,
+} from "./contract/methods/campaignCreation";
 
-  const successSim = simulated;
-  const result = successSim.result?.retval ?? null;
+export type {
+  CreateCampaignResult,
+  BatchContribution,
+} from "./contract/methods/campaignCreation";
 
-  // Cache the result
-  setCachedValue(cacheKey, result);
+export {
+  getPlatformToken,
+  getTokenUpdateDelaySecs,
+  isTokenAllowed,
+  getEmergencyWithdrawal,
+  setTokenAllowed,
+  proposeTokenUpdate,
+  acceptTokenUpdate,
+  cancelTokenUpdate,
+  emergencyWithdraw,
+  executeEmergencyWithdrawal,
+  cancelEmergencyWithdrawal,
+  createCampaignWithToken,
+  getCampaignToken,
+} from "./contract/methods/tokens";
 
-  return result;
-}
+export type {
+  EmergencyWithdrawal,
+} from "./contract/methods/tokens";
 
-// #1790 — every view call goes through the generated client, which owns the
-// method name, ScVal argument encoding and struct decoding for the contract's
-// read surface (src/lib/generated/, regenerate with `npm run bindings:generate`).
-// The transport stays here, so caching, RPC failover and observability are
-// unchanged.
-const generated = createGeneratedClient(invokeViewMethod);
+export {
+  estimateContributeNetworkFee,
+  contribute,
+  withdrawFunds,
+  cancelCampaign,
+  claimRefund,
+  depositRevenue,
+  claimRevenue,
+  claimCreatorRevenue,
+} from "./contract/methods/contributions";
 
-// ---------------------------------------------------------------------------
-// XDR ↔ TypeScript decoders
-// ---------------------------------------------------------------------------
+export {
+  MAX_BOOKMARKS_PER_WALLET,
+  getSavedCampaigns,
+  getSavedCampaignsCount,
+  saveCampaign,
+  batchSaveCampaigns,
+  removeSavedCampaign,
+  clearSavedCampaigns,
+} from "./contract/methods/bookmarks";
 
-function decodeCampaign(val: xdr.ScVal): Campaign {
-  return campaignFromSpec(decodeSpecCampaign(val));
-}
+export {
+  verifyCampaign,
+  updatePlatformFee,
+  updateAdmin,
+  initiateAdminTransfer,
+  acceptAdminTransfer,
+  cancelAdminTransfer,
+  verifyCampaigns,
+  batchVerifyMilestones,
+} from "./contract/methods/admin";
 
-/**
- * Maps a decoded on-chain campaign (generated client, issue #1790) to the
- * app-facing `Campaign`: strips the `===POH_EXT===` suffix (cover image, UI
- * milestones, tags) from the description and derives the lifecycle status
- * from the contract's `status` bitfield.
- */
-function campaignFromSpec(spec: SpecCampaign): Campaign {
-  const { is_active, funds_withdrawn, is_cancelled, is_verified } = decodeCampaignStatusFlags(
-    spec.status,
-  );
+export {
+  getApproveVotes,
+  getRejectVotes,
+  hasVoted,
+  getDelegate,
+  delegateVotes,
+  undelegateVotes,
+  castDelegatedVote,
+  getMinVotesQuorum,
+  getApprovalThresholdBps,
+  isCommentCensured,
+  setPersonalCap,
+  removePersonalCap,
+  voteOnCampaign,
+  verifyCampaignWithVotes,
+} from "./contract/methods/voting";
 
-  let rawDescription = spec.description;
-  let cover_image_url: string | undefined = undefined;
-  let milestones: Milestone[] | undefined = undefined;
-  // Contract fields carry no `tags`; fall back to that key only for older/mock
-  // records that may have stored it directly, otherwise default to [].
-  let tags: string[] = spec.tags ?? [];
+export {
+  getCampaignReserve,
+  claimReserve,
+} from "./contract/methods/vesting";
 
-  const EXT_MARKER = "\n\n===POH_EXT===\n";
-  const extIndex = rawDescription.indexOf(EXT_MARKER);
-  if (extIndex !== -1) {
-    try {
-      const extData = JSON.parse(rawDescription.substring(extIndex + EXT_MARKER.length));
-      cover_image_url = extData.coverImageUrl;
-      if (extData.milestones && Array.isArray(extData.milestones)) {
-        milestones = extData.milestones.map(
-          (m: { targetAmount: string | number; description: string }) => ({
-            targetAmount: BigInt(m.targetAmount),
-            description: m.description,
-          }),
-        );
-      }
-      if (extData.tags && Array.isArray(extData.tags)) {
-        tags = extData.tags;
-      }
-    } catch (e) {
-      console.warn("Failed to parse campaign extension data", e);
-    }
-    rawDescription = rawDescription.substring(0, extIndex);
-  }
+export type {
+  CampaignReserve,
+} from "./contract/methods/vesting";
 
-  return {
-    id: spec.id,
-    creator: spec.creator,
-    title: spec.title,
-    description: rawDescription,
-    funding_goal: spec.funding_goal,
-    deadline: spec.deadline,
-    amount_raised: spec.amount_raised,
-    is_active,
-    status: deriveStatus({
-      is_cancelled,
-      is_verified,
-      is_active,
-      funds_withdrawn,
-      deadline: spec.deadline,
-      amount_raised: spec.amount_raised,
-      funding_goal: spec.funding_goal,
-    }),
-    funds_withdrawn,
-    is_cancelled,
-    is_verified,
-    category: spec.category,
-    has_revenue_sharing: spec.has_revenue_sharing,
-    revenue_share_percentage: spec.revenue_share_percentage,
-    first_creator: spec.first_creator,
-    pending_creator: spec.pending_creator,
-    pending_creator_expiry: spec.pending_creator_expiry,
-    max_contribution_per_user: spec.max_contribution_per_user,
-    fee_override: spec.fee_override,
-    deadline_extended: spec.deadline_extended,
-    effective_amount_raised: spec.effective_amount_raised,
-    tags,
-    cover_image_url,
-    milestones,
-  };
-}
+export {
+  addCampaignTag,
+  getCampaignTags,
+  getCampaignsByTag,
+} from "./contract/methods/tags";
 
-/**
- * Soroban encodes `Option<T>` as void for `None` and as the bare value for
- * `Some`. Both helpers take the field's ScVal so an absent field still reads
- * as `None`.
- */
-function isScValVoid(val: xdr.ScVal | undefined): boolean {
-  return !val || val.switch().name === "scvVoid";
-}
+export {
+  checkSettlementStatus,
+  getCancellationPenaltyBps,
+} from "./contract/methods/settlement";
 
-function decodeOptionalAddress(val: xdr.ScVal | undefined): string | null {
-  return isScValVoid(val) ? null : Address.fromScVal(val as xdr.ScVal).toString();
-}
+export type {
+  SettlementStatus,
+} from "./contract/methods/settlement";
 
-function decodeOptionalU32(val: xdr.ScVal | undefined): number | null {
-  return isScValVoid(val) ? null : (val as xdr.ScVal).u32();
-}
+export {
+  adminCancelCampaign,
+  censureComment,
+  uncensureComment,
+  getCensuredCommentCount,
+} from "./contract/methods/moderation";
 
-function decodeScValMap(result: xdr.ScVal | null, label: string): Record<string, xdr.ScVal> {
-  const map = result?.map();
-  if (!map) throw new Error(`Expected ScVal map for ${label}.`);
-  const fields: Record<string, xdr.ScVal> = {};
-  for (const entry of map) fields[entry.key().sym().toString()] = entry.val();
-  return fields;
-}
+export {
+  normalizeProofHash,
+  recordProofOfImpact,
+  getProofOfImpact,
+} from "./contract/methods/proofOfImpact";
 
-function requiredField(fields: Record<string, xdr.ScVal>, name: string, label: string): xdr.ScVal {
-  const value = fields[name];
-  if (!value) throw new Error(`${label} is missing ${name}.`);
-  return value;
-}
+export type {
+  ProofOfImpact,
+} from "./contract/methods/proofOfImpact";
+
+export {
+  getCampaignStats,
+  getTotalContributorsCount,
+} from "./contract/methods/campaignStats";
+
+export type {
+  ContractCampaignStats,
+} from "./contract/methods/campaignStats";
+
+export {
+  pausePlatform,
+  unpausePlatform,
+  emergencyPausePlatform,
+  resumeCampaign,
+  getEmergencyPauseSigners,
+} from "./contract/methods/incidents";
 
 // Exposed for targeted unit tests of XDR decoding behavior.
 export const __testUtils = {
