@@ -72,7 +72,7 @@ export default function PersonalCap({ campaignId }: PersonalCapProps) {
   const handleSetCap = useCallback(async () => {
     if (!userWalletAddress || parsedInput === null) return;
 
-    const capStroops = xlmToStroops(parsedInput.toString());
+    const capStroops = xlmToStroops(capInput.trim());
     if (capStroops <= BigInt(0)) {
       showWarning(t("positiveAmountWarning"));
       return;
