@@ -70,13 +70,58 @@ export function clearContractCacheByMethod(method: string): void {
   keysToDelete.forEach((key) => contractCallCache.delete(key));
 }
 
+const CAMPAIGN_LIST_AND_STATS_VIEWS = [
+  "list_campaigns",
+  "get_campaigns_by_category",
+  "get_creator_campaigns",
+  "get_platform_stats",
+  "get_campaign_count",
+  "get_platform_report",
+  "get_creator_stats",
+  "get_campaign_stats",
+  "get_contributor_portfolio",
+  "get_total_contributors_count",
+] as const;
+
 const WRITE_INVALIDATED_VIEWS: Record<string, readonly string[]> = {
-  vote_on_campaign: ["has_voted", "get_approve_votes", "get_reject_votes", "get_campaign"],
-  verify_campaign: ["get_campaign"],
-  verify_campaign_with_votes: ["get_campaign"],
+  create_campaign: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  contribute: [
+    "get_campaign",
+    "get_contribution",
+    "get_lifetime_contribution",
+    ...CAMPAIGN_LIST_AND_STATS_VIEWS,
+  ],
+  batch_contribute: [
+    "get_campaign",
+    "get_contribution",
+    ...CAMPAIGN_LIST_AND_STATS_VIEWS,
+  ],
+  withdraw_funds: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  cancel_campaign: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  admin_cancel_campaign: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  claim_refund: ["get_campaign", "get_contribution", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  vote_on_campaign: [
+    "has_voted",
+    "get_approve_votes",
+    "get_reject_votes",
+    "get_campaign",
+    ...CAMPAIGN_LIST_AND_STATS_VIEWS,
+  ],
+  verify_campaign: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  verify_campaign_with_votes: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  verify_campaigns: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  resume_campaign: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  extend_campaign_deadline: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  verify_milestone: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  claim_milestone: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  set_milestones: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  add_campaign_tag: ["get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  claim_reserve: ["get_campaign_reserve", "get_campaign", ...CAMPAIGN_LIST_AND_STATS_VIEWS],
+  deposit_revenue: ["get_revenue_pool", "get_revenue_claimed"],
+  claim_revenue: ["get_revenue_pool", "get_revenue_claimed"],
+  claim_creator_revenue: ["get_revenue_pool", "get_revenue_claimed"],
   set_personal_cap: ["get_personal_cap"],
   remove_personal_cap: ["get_personal_cap"],
-  claim_reserve: ["get_campaign_reserve", "get_campaign"],
   update_platform_fee: ["get_platform_fee"],
 };
 

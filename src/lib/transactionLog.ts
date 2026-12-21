@@ -12,6 +12,7 @@ export type WalletTransactionAction =
   | "cancel_campaign"
   | "claim_refund"
   | "claim_revenue"
+  | "claim_creator_revenue"
   | "claim_reserve"
   | "deposit_revenue"
   | "withdraw"

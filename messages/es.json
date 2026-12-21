@@ -100,6 +100,7 @@
     "actionCancelCampaign": "Campaña cancelada",
     "actionClaimRefund": "Reembolso",
     "actionClaimRevenue": "Reclamo de ingresos",
+    "actionClaimCreatorRevenue": "Reclamo de ingresos del creador",
     "actionDepositRevenue": "Depósito de ingresos",
     "actionVote": "Voto",
     "actionRemovePersonalCap": "Límite eliminado",

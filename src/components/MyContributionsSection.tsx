@@ -200,6 +200,8 @@ export default function MyContributionsSection({ walletAddress }: MyContribution
         return t("actionClaimRefund");
       case "claim_revenue":
         return t("actionClaimRevenue");
+      case "claim_creator_revenue":
+        return t("actionClaimCreatorRevenue");
       case "deposit_revenue":
         return t("actionDepositRevenue");
       case "vote":

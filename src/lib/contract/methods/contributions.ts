@@ -310,7 +310,7 @@ export async function claimCreatorRevenue(
     appendWalletTransaction({
       walletAddress: creator,
       campaignId,
-      action: "claim_revenue",
+      action: "claim_creator_revenue",
       txHash: txResult.txHash,
     });
     return txResult.txHash;
