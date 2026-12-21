@@ -23,6 +23,8 @@ function getActionLabel(action: WalletTransactionLogEntry["action"]): string {
       return "Claim Refund";
     case "claim_revenue":
       return "Claim Revenue";
+    case "claim_creator_revenue":
+      return "Claim Creator Revenue";
     case "claim_reserve":
       return "Claim Reserve";
     case "deposit_revenue":
@@ -46,6 +48,8 @@ function getActionColor(action: WalletTransactionLogEntry["action"]): string {
       return "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300";
     case "claim_revenue":
       return "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300";
+    case "claim_creator_revenue":
+      return "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300";
     case "claim_reserve":
       return "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300";
     case "deposit_revenue":
@@ -114,6 +118,7 @@ export default function TransactionHistorySection({
     "withdraw",
     "claim_refund",
     "claim_revenue",
+    "claim_creator_revenue",
     "claim_reserve",
     "deposit_revenue",
     "vote",

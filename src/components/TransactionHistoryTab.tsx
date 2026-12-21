@@ -16,6 +16,7 @@ const ACTION_BADGE_CLASSES: Record<WalletTransactionAction, string> = {
   cancel_campaign: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
   claim_refund: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
   claim_revenue: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  claim_creator_revenue: "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
   claim_reserve: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
   deposit_revenue: "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
   withdraw: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
@@ -34,6 +35,8 @@ function getActionLabelKey(action: WalletTransactionAction): string {
       return "actionClaimRefund";
     case "claim_revenue":
       return "actionClaimRevenue";
+    case "claim_creator_revenue":
+      return "actionClaimCreatorRevenue";
     case "deposit_revenue":
       return "actionDepositRevenue";
     case "vote":
