@@ -12,7 +12,12 @@ import {
   removeSavedCampaign,
   saveCampaign,
 } from "@/lib/contractClient";
-import { ContractError, getContractErrorCode, parseContractError } from "@/utils/contractErrors";
+import {
+  ContractError,
+  ContractErrorException,
+  getContractErrorCode,
+  parseContractError,
+} from "@/utils/contractErrors";
 
 /** localStorage key used while signed out; legacy per-wallet keys are migrated from too. */
 const GUEST_KEY = "poh_saved_campaigns_guest";
@@ -23,7 +28,7 @@ const countKey = (publicKey: string | null) => ["savedCampaignsCount", publicKey
 
 function readLocalIds(key: string): number[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((id): id is number => Number.isInteger(id)) : [];
   } catch {
     return [];
@@ -139,7 +144,9 @@ export function useSavedCampaigns() {
       const current = queryClient.getQueryData<number[]>(savedKey(publicKey)) ?? chainIds ?? [];
       const save = !current.includes(campaignId);
       if (save && current.length >= MAX_BOOKMARKS_PER_WALLET) {
-        toast?.showError(describeBookmarkError(new Error("Error(Contract, #47)")));
+        toast?.showError(
+          describeBookmarkError(new ContractErrorException(ContractError.BookmarkLimitReached)),
+        );
         return;
       }
       toggleMutation.mutate({ campaignId, save });
@@ -160,7 +167,9 @@ export function useSavedCampaigns() {
       const onChain = chainIds ?? [];
       const capacity = Math.max(0, MAX_BOOKMARKS_PER_WALLET - onChain.length);
       const toSync = localBookmarks.slice(0, capacity);
-      if (toSync.length === 0) throw new Error("Error(Contract, #47)");
+      if (toSync.length === 0) {
+        throw new ContractErrorException(ContractError.BookmarkLimitReached);
+      }
       await batchSaveCampaigns(wallet, toSync);
       return toSync;
     },

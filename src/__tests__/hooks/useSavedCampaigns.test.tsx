@@ -187,6 +187,22 @@ describe("useSavedCampaigns", () => {
     await waitFor(() => expect(mockBatch).toHaveBeenCalledWith(WALLET, [21, 22]));
     await waitFor(() => expect(result.current.localBookmarks).toEqual([23]));
   });
+
+  it("reports BookmarkLimitReached without calling batchSaveCampaigns when wallet has no room", async () => {
+    localStorage.setItem(GUEST_KEY, JSON.stringify([21, 22]));
+    mockGet.mockResolvedValue([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const { result } = renderHook(() => useSavedCampaigns(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.localBookmarks).toEqual([21, 22]));
+
+    act(() => result.current.syncLocalBookmarks());
+
+    await waitFor(() =>
+      expect(mockShowError).toHaveBeenCalledWith(expect.stringContaining("full")),
+    );
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(result.current.localBookmarks).toEqual([21, 22]);
+    expect(localStorage.getItem(GUEST_KEY)).toBe(JSON.stringify([21, 22]));
+  });
 });
 
 describe("useSavedCampaignsCount", () => {
